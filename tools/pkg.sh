@@ -7,7 +7,7 @@ R=$(cd "$(dirname "$0")/.." && pwd); B=$R/tools-local/ppu/bin/powerpc64-ps3-elf;
 mkdir -p "$D/USRDIR"
 "$B-strip" -o "$R/build/stripped.elf" "$R/out/EBOOT.BIN"
 printf '\x66' | dd of="$R/build/stripped.elf" bs=1 seek=7 conv=notrunc 2>/dev/null # strip forgets which system it is for
-cp "$R/art/ICON0.PNG" "$R/art/PIC1.PNG" "$D/"
+for f in ICON0.PNG PIC1.PNG; do [ ! -f "$R/art/$f" ] || cp "$R/art/$f" "$D/"; done
 python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" BTSTPS301 "btest"
 cp "$R/out/ci/spu/vtx_spu.elf" "$D/USRDIR/"
 part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
