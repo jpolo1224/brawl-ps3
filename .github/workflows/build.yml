@@ -1,0 +1,23 @@
+name: build
+# Our code as PS3 objects. No game's code is here, and none is ever sent here.
+on:
+  push:
+    paths: ['ps3/**', 'tools/build.sh', 'tools/blocks.pl', 'tools/loads.pl', '.github/workflows/build.yml']
+  workflow_dispatch:
+concurrency: {group: build, cancel-in-progress: true}
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    container: hldtux/ps3dev:latest
+    strategy: {fail-fast: false, matrix: {kind: "${{ github.event_name == 'push' && fromJSON('[\"0\"]') || fromJSON('[\"0\", \"count\", \"loads\"]') }}"}}  # by hand also count: our code counts how often each block runs; loads: it notes what it reads and writes
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        shell: bash
+        run: |
+          rc=0; [ ${{ matrix.kind }} = count ] && export COUNT_BLOCKS=1; [ ${{ matrix.kind }} = loads ] && export TRACE_LOADS=1; bash tools/build.sh || rc=$?
+          tar czf objs.tgz -C build/o $(cd build/o && ls *.o)
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: 'objs-${{ matrix.kind }}', path: objs.tgz, retention-days: 5}
