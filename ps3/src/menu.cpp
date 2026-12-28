@@ -253,6 +253,7 @@ std::atomic<int> s_front{0};  // 1: the graphics thread shows it
 constexpr float WIDE = 520, HIGH = 330, BETWEEN = 40;
 void middle(float x, float y, float size, const std::string& s, uint32_t c, uint32_t d) { text(x - wide(s.c_str(), size) / 2, y, size, s.c_str(), c, d); }
 uint32_t faint(uint32_t c, float a) { return (c & ~255u) | uint32_t(float(c & 255) * a); }
+bool online(const Version& v) { static const bool files = !access(PS3_USRDIR "/net/plugin.rel", F_OK); return files && v.here && !v.program.empty(); }  // it can play over the network
 void paintChoice(const std::vector<Version>& all, float at, float now, float dark, const char* note) {
     int k = 0; while (k == s_newest.load() || k == s_playing.load() || k == s_before.load()) k++;
     s_to = reinterpret_cast<Corner*>(ram(CORNERS + uint32_t(k) * LIST_BYTES)); s_n = 0; s_now = &s_list[k]; s_now->batches = 0;
@@ -278,7 +279,7 @@ void paintChoice(const std::vector<Version>& all, float at, float now, float dar
         middle(x + w / 2, y + h - 74, 25, all[i].here ? all[i].about : "Not on this console yet", faint(WHITE, .5f + .35f * a), faint(WHITE, .5f + .35f * a));
     }
     if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 566, w, 46, 23, 0x000000A0u, 0x000000A0u); middle(640, 574, 24, note, 0xFFE9A8FFu, 0xFFE9A8FFu); }
-    middle(640, 640, 24, all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", 0xFFFFFFC0u, 0xFFFFFFC0u);
+    middle(640, 640, 24, online(all[size_t(at + .5f)]) ? "Left / Right: choose    Cross: play    Triangle: online account" : all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", 0xFFFFFFC0u, 0xFFFFFFC0u);
     if (dark > 0) box(0, 0, 1280, 720, uint32_t(255 * (dark > 1 ? 1 : dark)));
     s_newest.store(k, std::memory_order_release);
 }
@@ -306,6 +307,7 @@ void menu_choose(const std::vector<Version>& all) {
             if (go) { if ((dark += .05f) >= 1.15f) break; continue; }
             if (dark > 0) dark -= .06f;
             if (hit & (M_LEFT | M_RIGHT)) { now = (now + (hit & M_RIGHT ? 1 : int(all.size()) - 1)) % int(all.size()); note = ""; }
+            if ((hit & M_MORE) && online(all[size_t(now)])) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); go = true; }  // its own program asks (ps3_main.cpp)
             if (hit & M_OK) { if (all[size_t(now)].here) go = true; else note = "Put this pack's own files on a USB drive, plug it in and start again."; }
             at += (float(now) - at) * .25f;
         }

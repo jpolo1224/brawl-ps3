@@ -1,6 +1,7 @@
 // The player's own files, found on a USB drive and copied to the console: the folder Dolphin makes when it extracts the
 // disc (sys and files; a whole disc image does not fit on a FAT32 drive).
 #include "import.h"
+#include "online.h"
 #include "ps3_runtime.h"
 #include <algorithm>
 #include <cstdio>
@@ -9,11 +10,14 @@
 #include <dirent.h>
 #include <malloc.h>
 #include <map>
+#include <pthread.h>
 #include <string>
 #include <strings.h>
 #include <sys/stat.h>
 #include <ppu-lv2.h>
+#include <sys/memory.h>
 #include <sysutil/msg.h>
+#include <sysutil/osk.h>
 #include <sysutil/sysutil.h>
 #include <unistd.h>
 #include <vector>
@@ -46,7 +50,13 @@ Kind kind(const std::string& dir) {
     return size < 0 || !isFolder(dir + "/files") ? NONE : size == 4817568 ? GOOD : OTHER;
 }
 // ---- the system's own windows, over a black picture
-void event(u64 status, u64, void*) { if (status == SYSUTIL_EXIT_GAME) ps3_quit("while there is no game yet"); }
+volatile int s_keyboard;  // 1: on its way or up, 2: typed or left, 3: gone
+void event(u64 status, u64, void*) {
+    if (status == SYSUTIL_EXIT_GAME) ps3_quit("while there is no game yet");
+    if (status == SYSUTIL_OSK_INPUT_CANCELED) oskAbort();
+    else if (status == SYSUTIL_OSK_DONE) s_keyboard = 2;
+    else if (status == SYSUTIL_OSK_UNLOADED) s_keyboard = 3;
+}
 bool screen() {
     static int up = -1;
     if (up < 0) { up = rsx_video_init() == 0; if (up) sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, event, nullptr); }
@@ -284,6 +294,36 @@ bool import_files() {
         if (!ask(why, true)) return false;
     }
     return true;
+}
+
+// ---- for the player's account (online.h)
+bool online_ask(const char* text, bool question) { return ask(text, question); }
+void online_wait(const char* text, void (*work)(void*), void* with) {
+    struct Job { void (*work)(void*); void* with; volatile bool done; } job{work, with, false};
+    pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 256 << 10); pthread_t t;
+    const bool on = !pthread_create(&t, &a, [](void* p) -> void* { Job& j = *static_cast<Job*>(p); j.work(j.with); j.done = true; return nullptr; }, &job);
+    if (!on) { work(with); return; }
+    { Wait wait(text); while (!job.done) { if (screen()) show(); else usleep(16000); } }
+    pthread_join(t, nullptr);
+}
+bool online_type(const char* title, char* text, uint32_t size, bool secret) {
+    if (!screen()) return false;
+    static u16 head[128], now[260], got[260]; auto wide = [](u16* to, const char* s, size_t most) { size_t n = 0; for (; s[n] && n < most - 1; n++) to[n] = static_cast<unsigned char>(s[n]); to[n] = 0; };
+    wide(head, title, 128); wide(now, text, 260); memset(got, 0, sizeof got);
+    sys_mem_container_t room; if (sysMemContainerCreate(&room, 8u << 20)) { ps3_log("[import] no memory for the keyboard\n"); return false; }
+    oskParam p{}; p.allowedPanels = secret ? OSK_PANEL_TYPE_PASSWORD : OSK_PANEL_TYPE_ALPHABET | OSK_PANEL_TYPE_NUMERAL | OSK_PANEL_TYPE_ENGLISH; p.firstViewPanel = secret ? OSK_PANEL_TYPE_PASSWORD : OSK_PANEL_TYPE_ALPHABET;
+    p.prohibitFlags = OSK_PROHIBIT_RETURN; oskSetLayoutMode(OSK_LAYOUTMODE_HORIZONTAL_ALIGN_CENTER | OSK_LAYOUTMODE_VERTICAL_ALIGN_CENTER);
+    oskInputFieldInfo f{}; f.message = head; f.startText = now; f.maxLength = s32(std::min<uint32_t>(size - 1, 256));
+    s_keyboard = 1; s32 e = -1; for (int i = 0; i < 120 && (e = oskLoadAsync(room, &p, &f)); i++) show();
+    bool ok = false;
+    if (e) ps3_log("[import] no keyboard: %x\n", unsigned(e));
+    else {
+        while (s_keyboard == 1) show();
+        oskCallbackReturnParam r{}; r.res = OSK_OK; r.len = 256; r.str = got; if (s_keyboard == 2) { oskUnloadAsync(&r); while (s_keyboard != 3) show(); }
+        ok = r.res == OSK_OK || r.res == OSK_NO_TEXT;
+        if (ok) { size_t n = 0; if (r.res == OSK_OK) for (; got[n] && n < size - 1; n++) text[n] = got[n] < 256 ? char(got[n]) : '?'; text[n] = 0; }
+    }
+    settle(); sysMemContainerDestroy(room); memset(now, 0, sizeof now); memset(got, 0, sizeof got); return ok;
 }
 
 // ---- packs

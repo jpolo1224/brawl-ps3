@@ -8,6 +8,7 @@
 // whole of the processor's state, `size` bytes, to keep and to put back
 struct OnlineState { uint32_t* gpr; uint32_t* lr; void* all; uint32_t size; };
 enum OnlineNext { ONLINE_FRAME, ONLINE_SKIP, ONLINE_CALL };      // go on; not this time; call `target`, then ask again
+void online_account(const char* folder, bool open) ONLINE_MAY;    // before the game: who is playing; `open`: the player asked for it
 bool online_start(const char* folder) ONLINE_MAY;
 int online_top(const OnlineState& s, uint32_t* target) ONLINE_MAY;
 void online_frame_end(const OnlineState& s) ONLINE_MAY;
@@ -31,3 +32,7 @@ void online_say(const char* text);                               // for the log
 void online_message(const char* text, uint32_t ms, uint32_t colour);
 void online_local_pad(int channel, uint8_t record[12]);
 void online_quit(const char* why);
+// Before the game, over its own picture (import.cpp)
+bool online_ask(const char* text, bool question);                // yes; or read
+bool online_type(const char* title, char* text, uint32_t size, bool secret);  // changes `text`; false: they went back
+void online_wait(const char* text, void (*work)(void*), void* with);  // `work` on a thread of its own, till it is done

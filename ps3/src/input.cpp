@@ -68,7 +68,7 @@ void settingsMenu() {
         if (p.BTN_SELECT && p.BTN_START) m |= M_OPEN;
         const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128; ends |= p.BTN_START || p.BTN_SELECT;
         if (p.BTN_UP || y < -70) m |= M_UP; if (p.BTN_DOWN || y > 70) m |= M_DOWN; if (p.BTN_LEFT || x < -70) m |= M_LEFT; if (p.BTN_RIGHT || x > 70) m |= M_RIGHT;
-        if (p.BTN_CROSS) m |= M_OK; if (p.BTN_CIRCLE) m |= M_BACK; if (p.BTN_L1) m |= M_PREV; if (p.BTN_R1) m |= M_NEXT;
+        if (p.BTN_CROSS) m |= M_OK; if (p.BTN_CIRCLE) m |= M_BACK; if (p.BTN_L1) m |= M_PREV; if (p.BTN_R1) m |= M_NEXT; if (p.BTN_TRIANGLE) m |= M_MORE;
     }
     const bool was = menu_open; menu_input(m);
     if (menu_open || was) swallow = true; else if (!m && !ends) swallow = false;  // what closed it is not the game's

@@ -2,6 +2,7 @@
 #include "game_image.h"
 #include "gx_front.h"
 #include "import.h"
+#include "online.h"
 #include "ios.h"
 #include "menu.h"
 #include "ps3_runtime.h"
@@ -72,6 +73,7 @@ void* run(void*) {
     say_free("with the game's memory");
     if (!import_files()) ps3_quit("no game to play");
     std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
+    if (pack_start && online_account) { const char* const asked = PS3_USRDIR "/data/account.txt"; const bool open = !access(asked, F_OK); if (open) unlink(asked); online_account(PS3_USRDIR "/net", open); }
     settings_load(); gx::start(); say_free("with the drawing"); menu_choose(versions);
     loadGame(); ps3_start_shared_block(); lowMemory();
     ps3_log("[ps3] the game is in memory\n");
