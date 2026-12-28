@@ -45,7 +45,7 @@ int main(int c, char** v) {
     std::vector<uint32_t> t{uint32_t(hle.size()), uint32_t(l.traps.size()), 0};
     for (uint32_t a : hle) t.push_back(a);
     for (auto& x : l.traps) { t.push_back(x.at); t.push_back(x.w); }
-    uint32_t n = 0; for (auto& i : l.ins) if (l.entries.count(i.at)) { t.push_back(i.at); t.push_back(i.host); n++; }
+    uint32_t n = 0; for (auto& i : l.ins) if (l.entries.count(i.at) && !l.silent.count(i.at)) { t.push_back(i.at); t.push_back(i.host); n++; }
     t[2] = n;
     // last: the special registers' places in the shared block, by slot
     std::vector<uint32_t> slots(l.spr.size()); for (auto& e : l.spr) slots[e.second] = uint32_t(e.first);

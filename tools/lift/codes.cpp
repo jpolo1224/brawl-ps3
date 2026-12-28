@@ -132,6 +132,7 @@ bool Lift::codes(const vector<CodeList>& lists) {
     // what does not go back by itself, but is jumped to
     { std::set<u32> to; for (int k = 0; k < im.codes; k++) for (u32 a = im.code[k].from; a < im.code[k].to; a += 4) { const u32 v = game::be32(&mem[a - game::MEM1]); if (v >> 26 == 18) to.insert(game::branch(a, v)); }
       for (auto& e : rest) { const u32 end = (e.first + u32(e.second.size())) & ~3u; auto t = to.lower_bound(e.first); if (t == to.end() || *t >= end || e.second.size() < 8) continue; memcpy(&mem[e.first - game::MEM1], e.second.data(), e.second.size()); if (!piece(e.first, end)) return false; all.push_back({e.first, end}); laid.push_back({e.first, end}); entries.insert(e.first); printf("a piece that is jumped to: %08X, %zu bytes\n", e.first, e.second.size()); } }
+    this->lists = all;
     // the way in, and the places it is hung on
     for (size_t k = 0; k < sizeof PROGRAM / 4; k++) game::put32(&mem[WAY_IN + 4 * k - game::MEM1], PROGRAM[k]);
     if (!piece(WAY_IN, WAY_IN + sizeof PROGRAM)) return false; entries.insert(WAY_IN); laid.push_back({WAY_IN, WAY_IN + sizeof PROGRAM});

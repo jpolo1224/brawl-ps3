@@ -211,9 +211,11 @@ void Lift::run() {
         if (i.a == 1 && i.d >= 14 && (i.op == 60 || i.op == 56) && !save[k]) odd["pair save without its other half"].push_back(a);
     }
     // code nothing is seen to reach is taken to be reached from elsewhere
+    vector<u32> unseen; auto listed = [&](u32 a) { for (auto& r : lists) if (a >= r.from && a < r.to) return true; return false; };
     { vector<char> reached(N, 0); for (int k = 0; k < N; k++) if (target[k] >= 0) reached[target[k]] = 1;
       vector<char> filler(N, 0);  // empty instructions between a jump and a loop: nothing runs them
-      for (int k = 0; k < N; k++) { bool falls = false; if (k && ins[k - 1].at + 4 == ins[k].at) { u32 w = ins[k - 1].w; D i(w); falls = !((i.op == 18 && !(w & 1)) || (i.op == 19 && (i.x == 16 || i.x == 528 || i.x == 50) && !(w & 1) && (i.d & 20) == 20)); } if (k && filler[k - 1]) falls = false; if (!falls && !reached[k]) { if (ins[k].w == 0x60000000u && !entries.count(ins[k].at)) filler[k] = 1; else if (!(k && filler[k - 1])) entries.insert(ins[k].at); } } }
+      for (int k = 0; k < N; k++) { bool falls = false; if (k && ins[k - 1].at + 4 == ins[k].at) { u32 w = ins[k - 1].w; D i(w); falls = !((i.op == 18 && !(w & 1)) || (i.op == 19 && (i.x == 16 || i.x == 528 || i.x == 50) && !(w & 1) && (i.d & 20) == 20)); } if (k && filler[k - 1]) falls = false; if (!falls && !reached[k]) { if (ins[k].w == 0x60000000u && !entries.count(ins[k].at)) filler[k] = 1; else if (!(k && filler[k - 1])) { if (k && ins[k - 1].at + 4 == ins[k].at && listed(ins[k].at)) unseen.push_back(ins[k].at); else entries.insert(ins[k].at); } } } }
+    // (in a mod's lists it may as well be a table, which has to stay as it is: the console is not told of it)
     // addresses of code put together in registers: lis + addi
     for (int k = 1; k < N; k++) { D i(ins[k].w); if (i.op != 14 || !i.a) continue; for (int j = k - 1; j >= 0 && j > k - 24; j--) { D p(ins[j].w); if (p.op == 15 && p.d == i.a) { if (!p.a) { u32 v = (u32(p.imm) << 16) + i.imm; if (!(v & 3) && at(v) >= 0) entries.insert(v); } break; } } }
     // the same with the lis far above the addi, before a loop: any lis of that register in the function counts, if a function
@@ -223,6 +225,7 @@ void Lift::run() {
         for (int j = k - 1; j >= 0 && ins[j].w; j--) { D p(ins[j].w); if (p.op == 37 && p.d == 1 && p.a == 1) break;
             if (p.op != 15 || p.a || p.d != i.a) continue; const u32 v = (u32(p.imm) << 16) + i.imm; const int t = v & 3 ? -1 : at(v);
             if (t > 0 && (ins[t - 1].at + 4 != ins[t].at || ends(t - 1)) && entries.insert(v).second) { count["function found by a lis far away"]++; if (getenv("FAR")) fprintf(stderr, "far %08x from %08x\n", v, ins[k].at); } } } }
+    for (u32 a : unseen) if (entries.insert(a).second) silent.insert(a);
     // data among the code, and the empty words between functions
     for (auto e = entries.begin(); e != entries.end();) if ((*e >= game::START_TABLE.from && *e < game::START_TABLE.to) || (at(*e) >= 0 && !word(*e))) e = entries.erase(e); else ++e;
     for (auto& h : hle) entries.insert(h.first);
