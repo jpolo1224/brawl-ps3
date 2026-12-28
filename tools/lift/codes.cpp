@@ -221,6 +221,7 @@ bool Lift::plugins(const string& text) {
         if (kind == "off") { set(a, 0x4E800020u); continue; } if (kind == "given") { tells = a; continue; }
         if (kind == "start") {
             if (!starts || (word(a) >> 26 != 37 && word(a) != 0x7C0802A6u)) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
+            for (auto& m : modules) if (m.id == id) asks = {m.image, m.image + m.fixed};
             const u32 nothing = to; add(0x38600000u); add(0x4E800020u); entries.insert(nothing); entries.insert(a); entries.insert(starts); set(starts, b(starts, to));
             const u32 table = END; auto hi = [](u32 v) { return (v + 0x8000) >> 16; };  // the loader's table lies behind the room
             for (u32 v : {0x7C0802A6u, 0x9421FFF0u, 0x90010014u, 0x3C600000u | hi(table), 0x38630000u | (table & 0xFFFF), 0x38830010u, 0x90830000u, 0x3CA00000u | hi(nothing), 0x38A50000u | (nothing & 0xFFFF)}) add(v);

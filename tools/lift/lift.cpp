@@ -618,6 +618,8 @@ void Lift::run() {
             bool up = i.op & 1, fl = i.op >= 48; int d = i.imm; bool skip = !fl && (i.d == 2 || i.d == 13); if (skip) { note("base register kept"); break; }
             const bool lha = i.op == 42 || i.op == 43;
             if (i.op == 32 && !keptFrom.empty() && keptFrom[k]) { E(clr(i.d, keptFrom[k])); set(i.d, true, true); note("read back from a register"); break; }
+            // a plug-in looks at the game's code, to find out which game it is in: where the address of our code lies now, it gets what was there
+            if (i.op == 32 && pc >= asks.from && pc < asks.to && fixed(i.a, d) && at(fixed(i.a, d)) >= 0 && entries.count(fixed(i.a, d))) { const u32 v = game::be32(&mem[fixed(i.a, d) - game::MEM1]); E(Df(15, i.d, 0, int16_t(v >> 16))); E(0x60000000u | i.d << 21 | i.d << 16 | (v & 0xFFFF)); setv(i.d, v, false); note("code that a plug-in looks at"); break; }
             int b = base(i.a, d); E(Df(lha ? i.op - 2 : i.op, i.d, b, d)); if (lha) E(Xf(31, i.d, i.d, 0, 922)); if (up) { bool c = isclean(i.a); u32 kn = s.known >> i.a & 1, v = s.val[i.a] + d; set(i.a, c); if (kn) { s.known |= 1u << i.a; s.val[i.a] = v; } }
             if (!fl) { bool h = i.op == 32 && holds(fixed(i.a, i.imm)); set(i.d, true, i.op < 42); if (h) s.near |= 1u << i.d; } else if (i.op < 50) { single(i.d); if (emit && !up && b != 2) loaded[0] = loaded[1] = {b, d}; } break; }
         case 36: case 37: case 38: case 39: case 44: case 45: case 52: case 53: case 54: case 55: {
