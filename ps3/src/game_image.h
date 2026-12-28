@@ -60,7 +60,8 @@ constexpr uint32_t FAST[] = {0x80004338u, 0x80004388u, 0x801D77A0u, 0x801D76E8u,
 // Where the blended bones are made, and the sines and cosines of 256 parts of a turn with how much they rise
 constexpr uint32_t BLEND_WORK = 0x804A9A80u, SINES = 0x804097C8u;
 // What throws lines of the cache away: the PS3's caches agree with memory by themselves
-constexpr uint32_t CACHE[] = {0x801D76BCu};
+// (and a wait of so many microseconds for the chip that makes a Wii's television signal, which is not there)
+constexpr uint32_t CACHE[] = {0x801D76BCu, 0x801EA098u};
 constexpr uint32_t ROOT = 0x80400B48u;  // a square root bit by bit, rounded as the PS3's own instruction does it
 // Places that our code enters: the idle loop, and the handlers for interrupts and the clock
 constexpr uint32_t IDLE = 0x801E0BCCu, IDLE_DONE = 0x801E0BD8u, DISPATCH = 0x801DD3A0u, DECREMENTER = 0x801D6B04u, RESCHEDULE = 0x801E0CA8u;

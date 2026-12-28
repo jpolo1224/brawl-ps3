@@ -1,5 +1,5 @@
 // ahead <rounds> <level.ev>... [-- <level.ev>...]: which of the game's loads could ask for something else that is needed soon after.
-// The files come from tools/cache.cpp (DUMP=). For every load that waits for memory, the loads before it at a fixed distance
+// The files come from tools/events.py. For every load that waits for memory, the loads before it at a fixed distance
 // from it are counted; the best one is taken, everything is gone through again, and so on. What comes out: place, distance,
 // cycles saved in each level (of those after -- as well, which were not looked at). USE=<file>: begin with those of a list.
 // The model: 32 KB with 4 ways, 256 KB with 8 (half of what a PS3 has: ours needs some too), 40 and 450 cycles; asking costs 4.
@@ -48,7 +48,7 @@ int main(int c, char** v) {
                 if (!l.e[k].kind && l.wait[k] >= 100) { had.clear(); int back = 0;
                     for (size_t q = ld.size(); q-- && back < 260; back++) { const Ev& e = l.e[ld[q]]; const float lead = l.at[k] - l.at[ld[q]]; if (l.at[ld[q]] == 0) continue; if (lead > 20000) break; const int d = int(l.e[k].a - e.a); if (d > 30000 || d < -30000 || lead < 60) continue;
                         const u64 key = u64(e.pc) << 32 | u32(d); if (find(had.begin(), had.end(), key) != had.end()) continue; had.push_back(key); G[key] += min(double(l.wait[k]), double(lead)); } }
-                if (!l.e[k].kind) ld.push_back(k); } });
+                if (!l.e[k].kind && l.e[k].pc) ld.push_back(k); } });
         for (auto& x : t) x.join();
         unordered_map<u64, double> sum; for (auto& G : g) for (auto& e : G) if (e.second > 700) sum[e.first] += e.second;
         unordered_map<u32, u32> ran; for (size_t i = 0; i < learn; i++) for (auto& e : L[i].e) if (!e.kind) ran[e.pc]++;
