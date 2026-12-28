@@ -8,6 +8,7 @@
 #include "game_image.h"
 #include <algorithm>
 #include <cstdio>
+#include <stdio.h>
 #include <cstring>
 #include <string>
 #include <sys/stat.h>
@@ -38,7 +39,15 @@ Fighters fighters() {
     return r;
 }
 int s_on = -1; unsigned s_seed; std::string s_text; FILE* s_file;
+// The disc's own setting for items is "medium", and a new saved game begins with it. A pack is played without: its makers give out a
+// saved game that says so. This comes before the saved game is read, so whoever wants items keeps them.
+void items() {
+    static bool done; if (done || !pack_start) return;
+    const uint32_t records = get(get(GLOBAL) + 0x24); if (!records) return;
+    uint8_t* often = ram(records + 0x810); if (*often != 2) return; *often = 0; done = true;
+}
 void begin() {
+    items();
     if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
     static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;
@@ -48,8 +57,8 @@ void begin() {
 void end() {
     if (s_on <= 0 || !inMatch()) return;
     const Fighters f = fighters(); const uint32_t all[5] = {get(FRAMES + 4), get(RANDOM[0]), get(RANDOM[1]), get(RANDOM[2]), crc(&f.f[0][0], 24)};
-    char line[400]; int n = std::snprintf(line, sizeof line, "%u %08x %08x %08x %08x %08x", unsigned(all[0]), unsigned(crc(all, 5)), unsigned(all[1]), unsigned(all[2]), unsigned(all[3]), unsigned(all[4]));
-    for (auto& p : f.f) if (p[0] != 255) for (uint32_t v : p) n += std::snprintf(line + n, sizeof line - n, " %x", unsigned(v));
+    char line[400]; int n = snprintf(line, sizeof line, "%u %08x %08x %08x %08x %08x", unsigned(all[0]), unsigned(crc(all, 5)), unsigned(all[1]), unsigned(all[2]), unsigned(all[3]), unsigned(all[4]));
+    for (auto& p : f.f) if (p[0] != 255) for (uint32_t v : p) n += snprintf(line + n, sizeof line - n, " %x", unsigned(v));
     s_text += line; s_text += '\n'; if (s_text.size() > 60000) { std::fwrite(s_text.data(), 1, s_text.size(), s_file); std::fflush(s_file); s_text.clear(); }
 }
 }
