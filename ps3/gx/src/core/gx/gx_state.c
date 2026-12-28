@@ -209,6 +209,10 @@ const u8 *gx_state_load_rows(GXState *g, const u8 *p, const u8 *end)
         const u32 w = dol_be32(p + 1), addr = w & 0xFFFu, count = (w >> 12 & 15u) + 1u;
         const unsigned array = 12u + (*p >> 3 & 3u);
         const u32 src = cp->array_base[array] + (w >> 16) * cp->array_stride[array];
+        if (end - p >= 20 && (p[15] & 0xE7u) == 0x20u) {    /* the matrix after the next two: the game has just written it, on the other thread */
+            const unsigned later = 12u + (p[15] >> 3 & 3u);
+            __builtin_prefetch(g_renderer_arena + mem_fold(cp->array_base[later] + (dol_be32(p + 16) >> 16) * cp->array_stride[later]));
+        }
         if (XF_MATRICES(addr, count) && mem_valid_span(src) >= count * 4u)
             xf_places(g, addr, g_renderer_arena + mem_fold(src), count);
         else
