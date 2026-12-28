@@ -48,6 +48,10 @@ constexpr uint32_t REAL_MODE = 0x801DE964u;
 
 // Functions of the game's that run as they are unless something waits for the game (the shared block's PEND): then ours is
 // called instead (kernel.cpp).
+// Places in the middle of a function where ours (ps3_hooks, fast.cpp) is asked first. It gets the game's r25 to r31 and its
+// stack, and says where the game's code goes on: 0 where it was, as nothing has been done, 1 to 5 at that place of HOOK_TO.
+constexpr uint32_t HOOKS[] = {0x801A1A8Cu, 0x801A1D2Cu, 0x801A1ED8u};
+constexpr uint32_t HOOK_TO[] = {0x801A1C7Cu, 0x801A1E3Cu, 0x801A1ED8u, 0x801A1FF8u, 0x801A1D2Cu};
 constexpr uint32_t SOFT[] = {0x801DCF24u, 0x801DCF38u};
 // Small functions that ours in fast.cpp stand in for, in their order: a copy, a fill, lines of zeros, and the four that write
 // lines of the cache back; the product of two matrices, the matrix that turns back, a turn as a matrix, a product with four

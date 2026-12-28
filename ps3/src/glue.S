@@ -91,7 +91,42 @@ FUNC ps3_fast_entry
     ld r1, 0x70(r1)
     mtlr r0
     blr
+// A piece of a function that we may do (game::HOOKS, fast_draw.cpp): r2 = eight times which, whole numbers in r3 to r10, and
+// it says in r3 where the game's code goes on. Nothing the game still needs is in a register that ours may change.
+FUNC ps3_hook_entry
+    lwz r12, HOST_SP(r13)
+    mr r11, r1
+    mflr r0
+    addi r1, r12, -SMALL
+    std r11, 0x70(r1)
+    std r0, 0x78(r1)
+    std r11, 0(r1)
+    mr r11, r2
+    lwz r2, HOST_TOC(r13)
+    lwz r13, HOST_TLS(r13)
+    clrldi r3, r3, 32
+    clrldi r4, r4, 32
+    clrldi r5, r5, 32
+    clrldi r6, r6, 32
+    clrldi r7, r7, 32
+    clrldi r8, r8, 32
+    clrldi r9, r9, 32
+    clrldi r10, r10, 32
+    ld r12, .Lhooks@toc(r2)
+    ldx r12, r12, r11
+    ld r12, 0(r12)
+    mtctr r12
+    bctrl
+    nop
+    ld r0, 0x78(r1)
+    lis r13, 0x805A
+    addi r13, r13, -0x2100
+    clrldi r13, r13, 32
+    ld r1, 0x70(r1)
+    mtlr r0
+    blr
     .section ".toc","aw"
+.Lhooks: .tc ps3_hooks[TC],ps3_hooks
 .Lfast: .tc ps3_fast[TC],ps3_fast
     .text
 

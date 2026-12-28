@@ -21,8 +21,9 @@ static float fl(u32 u) { float f; memcpy(&f, &u, 4); return f; } static u32 fb(f
 
 static mutex s_readMu; static map<u32, u32> s_hard; static map<u32, u32> s_read;  // words the game reads where we keep the address of our code: they must stay as they are
 struct Mem {
-    const Lift& L; u64 seed; unordered_map<u32, uint8_t> w; Mem(const Lift& l, u64 s) : L(l), seed(s) {}
+    const Lift& L; u64 seed; unordered_map<u32, uint8_t> w; uint8_t* (*flat)(u32) = nullptr; Mem(const Lift& l, u64 s) : L(l), seed(s) {}
     uint8_t b(u32 a) {
+        if (flat) return *flat(a);
         auto f = w.find(a); if (f != w.end()) return f->second;
         // code and what never changes comes from the disc, the rest is made up
         if (a >= game::MEM1 + 0x4000 && a < 0x80406800u && (L.mem[a - game::MEM1] || L.at(a) >= 0)) return L.mem[a - game::MEM1];
@@ -31,7 +32,7 @@ struct Mem {
         return v >> (24 - 8 * (a & 3));
     }
     u64 get(u32 a, int n) { u64 v = 0; for (int i = 0; i < n; i++) v = v << 8 | b(a + i); return v; }
-    void put(u32 a, int n, u64 v) { for (int i = 0; i < n; i++) w[a + i] = uint8_t(v >> 8 * (n - 1 - i)); }
+    void put(u32 a, int n, u64 v) { for (int i = 0; i < n; i++) (flat ? *flat(a + i) : w[a + i]) = uint8_t(v >> 8 * (n - 1 - i)); }
 };
 struct Cpu { u64 r[32]; double f[32], p[32]; u32 cr; u64 lr, ctr; int ca; u32 gq[8], gk; };
 struct Wr { u32 a; int n; u64 v; bool operator==(const Wr& o) const { return a == o.a && n == o.n && v == o.v; } };
@@ -73,7 +74,7 @@ struct Both {
 
 static atomic<long> s_usual{0};
 struct Run {
-    const Lift& L; const vector<u32>& hostIns; Mem gm, hm; Cpu g, h; vector<Wr> gw, hw; bool guestSave = false; u32 fifo = 0x91000003u;  // where the next byte for the graphics chip has to go
+    const Lift& L; const vector<u32>& hostIns; Mem gm, hm; Cpu g, h; vector<Wr> gw, hw; bool guestSave = false; u32 last = 0, fifo = 0x91000003u;  // where the next byte for the graphics chip has to go
    
     Run(const Lift& l, const vector<u32>& hi, u64 seed) : L(l), hostIns(hi), gm(l, seed), hm(l, seed) {}
     static constexpr u32 HB = 0x00100000u;
@@ -82,7 +83,7 @@ struct Run {
     u32 guest(u32 pc) {
         u32 w = game::be32(&L.mem[pc - game::MEM1]); D i(w); Cpu& c = g; auto R = [&](int r) { return u32(c.r[r]); }; u32 next = pc + 4;
         auto rec = [&](u32 v) { if (i.rc) Both::cr(c, 0, int(v) < 0 ? 8 : v ? 4 : 2); };
-        auto ea = [&](u32 a) { if ((a >> 25 == 0xCC000000u >> 25 && a >> 8 != 0xCC0080) || (a >= 0xC0000000u && a < 0xC1800000u) || (a >= 0xD0000000u && a < 0xD4000000u) || a >> 16 == 0xE000) { if (!L.hardware.count(pc)) { lock_guard<mutex> l(s_readMu); s_hard.insert({pc, a}); } throw Out(); } if (!okaddr(a) || (a + 8 > ctx::AT && a < ctx::AT + ctx::SIZE) || (a >> 20) == 0x910) throw Out(); return a; };
+        auto ea = [&](u32 a) { if ((a >> 25 == 0xCC000000u >> 25 && a >> 8 != 0xCC0080) || (a >= 0xC0000000u && a < 0xC1800000u) || (a >= 0xD0000000u && a < 0xD4000000u) || a >> 16 == 0xE000) { if (!L.hardware.count(pc)) { lock_guard<mutex> l(s_readMu); s_hard.insert({pc, a}); } throw Out(); } if (!okaddr(a) || (a + 8 > ctx::AT && a < ctx::AT + ctx::SIZE) || (!gm.flat && (a >> 20) == 0x910)) { last = a; throw Out(); } return a; };
         auto load = [&](int op, int d, u32 a) { ea(a); if (L.at(a & ~3u) >= 0 && L.entries.count(a & ~3u)) { lock_guard<mutex> l(s_readMu); s_read.insert({a & ~3u, pc}); } switch (op & ~1) { case 32: c.r[d] = gm.get(a, 4); break; case 34: c.r[d] = gm.get(a, 1); break; case 40: c.r[d] = gm.get(a, 2); break; case 42: c.r[d] = u32(int(int16_t(gm.get(a, 2)))); break; case 48: c.f[d] = c.p[d] = nan1(fl(u32(gm.get(a, 4)))); break; case 50: c.f[d] = dbl(gm.get(a, 8)); break; } };
         auto put = [&](u32 a, int n, u64 v) { ea(a); if ((a >> 8) != 0xCC0080) { gm.put(a, n, v); } gw.push_back({a, n, v}); };
         auto store = [&](int op, int d, u32 a) { switch (op & ~1) { case 36: put(a, 4, R(d)); break; case 38: put(a, 1, R(d) & 255); break; case 44: put(a, 2, R(d) & 0xFFFF); break; case 52: put(a, 4, fb(float(c.f[d]))); break; case 54: put(a, 8, bits(c.f[d])); break; } };

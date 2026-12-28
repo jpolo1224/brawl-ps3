@@ -54,3 +54,7 @@ uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint3
     fast_echo(uint32_t, uint32_t), fast_delay(uint32_t, uint32_t), fast_blend(uint32_t, uint32_t, uint32_t, uint32_t), fast_angles(uint32_t, float, float, float); float fast_key4(uint32_t, float), fast_key6(uint32_t, float);   // fast_math.cpp
 extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)zero, (void*)written, (void*)written, (void*)written, (void*)written, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_project, (void*)fast_concats, (void*)fast_normals,
     (void*)fast_echo, (void*)fast_blend, (void*)fast_angles, (void*)fast_key4, (void*)fast_key6, (void*)fast_delay};
+#ifndef FAST_TEST
+using Hook = uint32_t(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); Hook fast_material, fast_colours, fast_shape;   // fast_draw.cpp
+extern "C" Hook* const ps3_hooks[] = {fast_material, fast_colours, fast_shape};   // in the order of game::HOOKS
+#endif

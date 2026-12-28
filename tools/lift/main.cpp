@@ -28,6 +28,7 @@ int main(int c, char** v) {
         fclose(f);
     }
     if (c > 3) { int n = 0; for (uint32_t a : game::FAST) l.fast[a] = n++; }
+    if (c > 3 && !getenv("LIFT_NO_HOOKS")) { int n = 0; for (uint32_t a : game::HOOKS) { l.hooks[a] = n++; l.entries.insert(a); } for (uint32_t a : game::HOOK_TO) l.entries.insert(a); }
     for (uint32_t a : game::WAITS) { l.waits[a] = int(hle.size()); hle.push_back(a); }
     printf("%zu places for functions of ours, %zu not in the code\n", hle.size(), notours.size());
     std::set<uint32_t> ours{game::ENTRY}, inside;
