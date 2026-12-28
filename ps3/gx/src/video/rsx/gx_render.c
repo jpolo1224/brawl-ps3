@@ -5701,8 +5701,8 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
  * its list is. Good for as long as the reader's own table of ends (gx_front.cpp: Kept). */
 #define CUTS_BITS 10
 #define CUTS_MOST 8u
-typedef struct { u32 addr, bytes, seq, made, prims, verts, nidx; u16 vsize, first_pos; u8 first_op, nch; struct { u16 pos, end, prims, verts, nidx; } at[CUTS_MOST]; } __attribute__((aligned(128))) RunCuts;
-static RunCuts s_cuts[1u << CUTS_BITS];
+typedef struct { u32 addr, bytes, seq, made, used, prims, verts, nidx; u16 vsize, first_pos; u8 first_op, nch; struct { u16 pos, end, prims, verts, nidx; } at[CUTS_MOST]; } __attribute__((aligned(128))) RunCuts;
+static RunCuts s_cuts[2u << CUTS_BITS];
 u32 g_cuts_known, g_cuts_made;
 
 static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
@@ -5757,7 +5757,9 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     }
     {
     /* Where it was cut the last time, if its memory is as it was and the numbers are the same. */
-    RunCuts *const cuts = &s_cuts[(cmd_addr >> 3) * 2654435761u >> (32 - CUTS_BITS)];
+    RunCuts *cuts = &s_cuts[((cmd_addr >> 3) * 2654435761u >> (32 - CUTS_BITS)) * 2u];
+    if (cuts->addr != cmd_addr && (cuts[1].addr == cmd_addr || (s32)(cuts[1].used - cuts->used) < 0)) cuts++;     /* two places, the older one goes */
+    cuts->used = s_tex_frame;
     const u32 now = dirty_seq();
     int right = cuts->addr == cmd_addr && cuts->bytes == cmd_bytes && cuts->vsize == vsize && cuts->prims == prims &&
                 cuts->verts == verts && cuts->nidx == nidx && s_tex_frame - cuts->made < 256u + (cmd_addr >> 5 & 63u);
