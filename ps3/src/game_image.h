@@ -99,6 +99,12 @@ inline bool nowhere(uint32_t a) {  // no memory of a Wii is there, nor its hardw
     const uint32_t m = a >= 0xC0000000u ? a - 0x40000000u : a;
     return m - 0x80000000u >= 0x01800000u && m - 0x90000000u >= 0x04000000u && a >> 25 != 0xCC000000u >> 25 && a < 0xE0000000u;
 }
+// Places in the plug-in that read where their caller goes on, to know who asks. Our code lies elsewhere, so they get the game's own
+// address of it; and the functions whose callers they want to know. The last one is the clock: a stage gets the same time everywhere
+constexpr uint32_t CALLERS[] = {0x826E4CC4u, 0x826F4988u, 0x826F4B8Cu, 0x826F4BD0u, 0x826F4C60u, 0x82720548u, 0x8272731Cu};
+constexpr uint32_t CALLED[] = {0x8014FEDCu, 0x80018EC4u, 0x801E1B34u, 0x800B91B8u, 0x800B8EE8u, 0x800B8930u, 0x800B9230u};
+constexpr uint32_t STAGE_CODE = 0x82773B04u;  // where the clock looks up from where to where a stage's code goes
+inline bool wants_caller(uint32_t pc) { for (uint32_t a : CALLERS) if (a == pc) return true; return false; }
 inline bool unsure(uint32_t pc) { for (const Part& p : UNSURE) if (pc >= p.from && pc < p.to) return true; return false; }
 
 // Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line

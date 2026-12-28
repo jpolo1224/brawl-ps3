@@ -243,6 +243,11 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
         if (op & 1) c->gpr[a] = e;
         return;
     }
+    if (game::wants_caller(pc)) {  // who asks: the game's address of it (game_image.h)
+        const uint32_t p = op == 31 ? c->lr : at(ra + int32_t(int16_t(w))); uint32_t g = p;
+        if (p < 0x80000000u && !(pack_caller && pack_caller(p, &g))) g = gamePlace(p);
+        c->gpr[d] = g; return;
+    }
     unsigned form = op >= 32 && op < 56 && op != 46 && op != 47 ? op : 0;
     if (op == 31) switch (x) {
         case 23: form = 32; break; case 55: form = 33; break; case 87: form = 34; break; case 119: form = 35; break; case 279: form = 40; break; case 311: form = 41; break;

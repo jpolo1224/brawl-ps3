@@ -200,11 +200,22 @@ GAME_FUNCTION(0x80001930, CodesNext) { const uint64_t t = ticks(); State s{(c.gp
 
 void pack_was_read(uint32_t to, uint32_t n) { if (to < LISTS_END && to + n > LISTS) { ps3_fill_places(LISTS, LISTS_END); std::memset(s_kind, 0, sizeof s_kind); } }
 void pack_code_came() { forget(); }
+// The plug-in's clock is told where the code of the stage lies: a Wii's loader says it to its listeners, and there is none here
+void pack_module_came(const char* name, uint32_t code, uint32_t end) { if (s_net && !std::strncmp(name, "st_", 3)) { at(game::STAGE_CODE) = code; at(game::STAGE_CODE + 4) = end; } }
+extern "C" const uint8_t ps3_game_code[];
+static std::vector<game::Range> s_calls;  // from: the game's address, to: where that is in our code; in the order of the latter
+bool pack_caller(uint32_t place, uint32_t* address) {
+    const uint32_t h = place - uint32_t(uintptr_t(ps3_game_code));
+    const auto e = std::lower_bound(s_calls.begin(), s_calls.end(), h, [](const game::Range& r, uint32_t v) { return r.to < v; });
+    if (e == s_calls.end() || e->to != h) return false;
+    *address = e->from; return true;
+}
 void pack_start() {
     pack_card_start();
     const uint32_t* t = ps3_tables_rest(); const uint32_t n = *t++;
     for (uint32_t k = 0; k < n; k++, t += 2) s_laid.push_back({t[0], t[1], {}});
     s_codes = *t++; s_code = reinterpret_cast<const game::Range*>(t);
+    t += 2 * s_codes; { const uint32_t calls = *t++; for (uint32_t k = 0; k < calls; k++, t += 2) s_calls.push_back({t[0], t[1]}); std::sort(s_calls.begin(), s_calls.end(), [](auto& x, auto& y) { return x.to < y.to; }); }
     s_net = pack_net_load();  // the lists for playing over the network are nearly the same, and this program is made for one of the two
     if (!load("/rsbe01.gct", LIST, LISTS_END - LIST, "one")) ps3_quit("the pack's files are not there");
     if (!load("/boost.gct", SECOND, LIST - SECOND, "two")) ps3_log("[codes] no second list\n");

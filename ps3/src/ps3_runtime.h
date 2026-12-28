@@ -44,6 +44,8 @@ const game::Module* ps3_modules(int* count);
 void ps3_fill_places(uint32_t from, uint32_t to);
 bool ps3_is_place(uint32_t a);
 void pack_code_came() __attribute__((weak));  // a module's code has been read
+void pack_module_came(const char* name, uint32_t code, uint32_t end) __attribute__((weak));  // and where it goes from and to
+bool pack_caller(uint32_t place, uint32_t* address) __attribute__((weak));  // the game's address of where a call comes back to in our code
 const uint32_t* ps3_tables_rest();             // what the converter says of a pack's lists (pack_codes.cpp)
 void pack_net_start() __attribute__((weak));   // and right before that
 void pack_start() __attribute__((weak));       // only in a program that is made for a pack: before the game is entered

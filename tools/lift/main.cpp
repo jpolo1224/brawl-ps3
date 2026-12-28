@@ -57,7 +57,11 @@ int main(int c, char** v) {
     for (auto& m : l.modules) { static_assert(sizeof m.name == 28); for (int k = 0; k < 28; k += 4) t.push_back(game::be32(reinterpret_cast<const uint8_t*>(m.name) + k)); for (uint32_t w : {m.id, m.image, m.bss, m.bss_size, m.fixed, m.sum, m.sections}) t.push_back(w); t.insert(t.end(), m.at, m.at + 24); t.push_back(m.stays); }
     // a pack's lists (ps3/src/pack_codes.cpp): the pieces of code they lay into the game's memory, and where all code lies
     if (!l.laid.empty()) { std::vector<game::Range> all; for (int k = 0; k < l.im.codes; k++) if (all.empty() || all.back().to != l.im.code[k].from) all.push_back(l.im.code[k]); else all.back().to = l.im.code[k].to;
-        for (auto* r : {&l.laid, &all}) { t.push_back(uint32_t(r->size())); for (auto& e : *r) { t.push_back(e.from); t.push_back(e.to); } } }
+        // and where the calls come back to whose callers a plug-in wants to know: in the game, and in our code
+        std::vector<game::Range> back;
+        if (l.asks.to) for (auto& i : l.ins) for (int q = 0; q < i.n; q++) { const auto& o = l.ops[i.first + q]; if (o.kind == 1 && o.w & 1) for (uint32_t a : game::CALLED) if (o.to == a) back.push_back({i.at + 4, i.host + 4 * uint32_t(q + 1)}); }
+        printf("calls that a plug-in wants to know of: %zu\n", back.size());
+        for (auto* r : {&l.laid, &all, &back}) { t.push_back(uint32_t(r->size())); for (auto& e : *r) { t.push_back(e.from); t.push_back(e.to); } } }
     f = fopen((std::string(v[2]) + "/tables.bin").c_str(), "wb"); for (uint32_t w : t) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
     // for tests: where each instruction of the game went
     f = fopen((std::string(v[2]) + "/map.bin").c_str(), "wb"); for (auto& i : l.ins) { uint8_t b[8]; game::put32(b, i.at); game::put32(b + 4, i.host | uint32_t(i.leader)); /* the last bit: a block begins */ fwrite(b, 1, 8, f); } fclose(f);

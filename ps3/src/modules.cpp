@@ -16,6 +16,9 @@ bool link_module(uint32_t mod, uint32_t bss) {
     if (!game::link(im, all, count, *m, {ram(mod), 0})) { ps3_log("[module] %s: %s\n", m->name, im.error); return false; }
     ps3_fill_places(m->image, m->bss);
     if (pack_code_came) pack_code_came();
+    if (pack_module_came) for (uint32_t i = 1; i < m->sections; i++) if (m->at[i] & 1) {
+        uint32_t end = m->image + m->fixed; for (uint32_t k = 1; k < m->sections; k++) if ((m->at[k] & ~1u) > m->at[i] && (m->at[k] & ~1u) < end) end = m->at[k] & ~1u;
+        pack_module_came(m->name, m->at[i] & ~1u, end); break; }
 
     // the header, as a Wii's system leaves it
     const uint32_t last = at(LAST), table = mod + at(mod + 0x10);

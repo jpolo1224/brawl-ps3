@@ -514,6 +514,8 @@ void Lift::run() {
         auto hwtrap = [&](unsigned a) { if (a != 1 && a != 2 && a != 13) need(a); if (emit) hardware.insert(pc); trap("hardware register"); };
         const bool nowhere = asks.to && game::unsure(pc) && i.a && i.a != 1 && i.a != 2 && i.a != 13 && !(s.known >> i.a & 1);
         auto lt = [&](int r, int x, int rc) { (void)x; if (rc) E(test(r)); };
+        const bool who = asks.to && game::wants_caller(pc);
+        if (who && !((i.op == 32 && (i.imm & 3) == 0) || (i.op == 31 && i.x == 339 && ((w >> 16 & 31) | (w >> 6 & 0x3E0)) == 8))) bad("a caller asked for elsewhere: another plug-in");
 
         if (emit && !fast.empty()) {
             // Where ours is also one that lets interrupts in, that one is called when an interrupt waits.
@@ -616,6 +618,7 @@ void Lift::run() {
         case 28: E(w); set(i.a, true, true); break;
         case 29: E(w); set(i.a, true, true); if (w & 0x8000) E(test(i.a)); break;
         case 32: case 33: case 34: case 35: case 40: case 41: case 42: case 43: case 48: case 49: case 50: case 51: {
+            if (who) { hwtrap(i.a); set(i.d, true, true); break; }
             if (nowhere) { hwtrap(i.a); if (i.op & 1) { set(i.a, true, true); sum_to = i.a; } if (i.op < 48) set(i.d, true, true); else if (i.op < 50) single(i.d); break; }
             if (hw(i.a, i.imm)) { hwtrap(i.a); if (i.op & 1) { set(i.a, true, true); sum_to = i.a; } if (i.op < 48) set(i.d, true, true); break; }
             bool up = i.op & 1, fl = i.op >= 48; int d = i.imm; bool skip = !fl && (i.d == 2 || i.d == 13); if (skip) { note("base register kept"); break; }
@@ -793,7 +796,7 @@ void Lift::run() {
             case 83: E(Df(32, i.d, 13, ctx::MSR)); set(i.d, true); break;
             case 146: E(Df(36, i.d, 13, ctx::MSR)); break;
             case 371: E(w); if (((w >> 16 & 31) | (w >> 6 & 0x3E0)) == 269) { E(Df(32, 2, 13, ctx::DATE)); E(Xf(31, i.d, i.d, 2, 266)); } set(i.d, true); note("clock"); break;
-            case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (auto t = tables.find(pc); n == 8 && t != tables.end()) { E(Df(15, i.d, 0, int(t->second >> 16))); E(0x60000000u | i.d << 21 | i.d << 16 | (t->second & 0xFFFF)); set(i.d, false, true); note("table behind a call"); break; } if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
+            case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (who) { hwtrap(1); set(i.d, true, true); break; } if (auto t = tables.find(pc); n == 8 && t != tables.end()) { E(Df(15, i.d, 0, int(t->second >> 16))); E(0x60000000u | i.d << 21 | i.d << 16 | (t->second & 0xFFFF)); set(i.d, false, true); note("table behind a call"); break; } if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
             case 467: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1) E(w); else if (n == 22) trap("the timer"); else if (n == 9 && k + 1 < N && !ins[k + 1].leader && ins[k + 1].at == pc + 4 && (ins[k + 1].w == 0x4E800421u || ins[k + 1].w == 0x4E800420u)) {
                     // right before a jump to there: looked up at once
                     int f = i.d; if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); note("jump looked up");
