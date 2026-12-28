@@ -17,6 +17,13 @@ LIBS="-lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmod
 ( cd "$O" && "$B-ar" x "$L/librt.a" globfile.o && "$B-objcopy" --rename-section .ctors.65430=.ctors.65000 globfile.o && mv globfile.o o/ )
 # The game's code comes first: it then lies at the same address in every build, and an emulator keeps what it compiled of it
 sed 's/\*(\.text \.stub \.text\.\* \.gnu\.linkonce\.t\.\*)/KEEP (*(.text.game)) &/' "$L/lv2.ld" > "$O/game.ld"; grep -q 'KEEP (\*(.text.game))' "$O/game.ld"
+# Behind it our own functions that run in every picture, the most used first (tools/own_hot.txt, from counted matches): together
+# they take fewer lines and pages of a PS3's caches
+python3 -I - "$R/tools/own_hot.txt" "$O/game.ld" <<'P'
+import sys
+hot = ' '.join('*(%s)' % l.strip() for l in open(sys.argv[1]) if l.strip()); s = open(sys.argv[2]).read(); k = 'KEEP (*(.text.game)) '
+assert s.count(k) == 1; open(sys.argv[2], 'w').write(s.replace(k, k + hot + ' '))
+P
 SPRX=; [ -f "$L/lv2-sprx.o" ] && SPRX=$L/lv2-sprx.o
 link() { "$B-ld" --no-demangle --eh-frame-hdr --wrap=fopen --wrap=rename --wrap=__librt_readdir_r -T "$O/game.ld" -Map "$O/game.map" -o "$R/out/game.elf" "$L/lv2-crti.o" "$L/crtbegin.o" "$L/lv2-crt0.o" "$O"/o/*.o "$R/out/game/game.o" $1 -L"$L" \
   --start-group $LIBS --end-group "$L/crtend.o" "$L/lv2-crtn.o" $SPRX > "$O/link.log" 2>&1; }
