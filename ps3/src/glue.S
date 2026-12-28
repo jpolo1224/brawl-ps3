@@ -56,12 +56,15 @@ FUNC ps3_fast_entry
     std r0, 0x78(r1)
     std r11, 0(r1)
     mr r11, r2
+    std r11, 0x90(r1)
     lwz r2, HOST_TOC(r13)
     lwz r13, HOST_TLS(r13)
     clrldi r3, r3, 32
     clrldi r4, r4, 32
     clrldi r5, r5, 32
     clrldi r6, r6, 32
+    std r4, 0x80(r1)
+    std r5, 0x88(r1)
     ld r12, .Lfast@toc(r2)
     ldx r12, r12, r11
     ld r12, 0(r12)
@@ -71,7 +74,20 @@ FUNC ps3_fast_entry
     lis r13, 0x805A
     addi r13, r13, -0x2100
     clrldi r13, r13, 32
-    ld r0, 0x78(r1)
+    ld r11, 0x90(r1)
+    cmpwi r11, 0
+    bne 2f
+    // the game's copy leaves r4 and r6 at the last bytes it has read and written, and there is code that goes by it
+    ld r4, 0x80(r1)
+    ld r5, 0x88(r1)
+    mr r6, r3
+    cmplw r4, r3
+    blt 1f
+    addi r5, r5, -1
+    add r4, r4, r5
+    add r6, r3, r5
+1:  li r5, 0
+2:  ld r0, 0x78(r1)
     ld r1, 0x70(r1)
     mtlr r0
     blr
