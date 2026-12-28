@@ -46,6 +46,7 @@ struct Lift {
     std::vector<Ins> ins; std::vector<Op> ops; std::vector<uint32_t> out;
     std::multimap<uint32_t, std::pair<uint32_t, bool>> soon;      // places that ask for a piece of code (true) or for something at a fixed address
     std::map<uint32_t, std::vector<int>> ahead;   // loads that ask for something else as well, so and so far from what they load
+    std::set<uint32_t> always;                // where pieces begin that ran in nearly every picture of recorded matches: they come first of all
     std::set<uint32_t> often;                 // where pieces begin that ran in recorded play: they stand together, all others behind them
     std::vector<char> whole;                  // per instruction of the game: ours has done it and all before it, and nothing that comes later (order.cpp)
     std::vector<int> by, from;                // which instruction of the game each of `ops` and of `out` stands for

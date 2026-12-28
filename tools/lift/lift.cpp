@@ -65,8 +65,8 @@ bool Lift::load(const string& disc) {
     if (const char* name = getenv("LIFT_AHEAD")) { if (FILE* f = fopen(name, "r")) { char s[200]; unsigned p; int d; while (fgets(s, sizeof s, f)) if (sscanf(s, "%x %d", &p, &d) == 2) ahead[p].push_back(d); fclose(f); } }
     else for (auto& a : BY_DISTANCE) if (a.at) ahead[a.at].push_back(a.by);
     if (!getenv("LIFT_AHEAD")) { for (auto& a : game::SOON_CODE) soon.insert({a.at, {a.what, true}}); for (auto& a : game::SOON_DATA) soon.insert({a.at, {a.what, false}}); }
-    // which pieces ran in recorded play: a bit for each instruction of the game's code, from tools/often.py
-    if (FILE* f = fopen(getenv("LIFT_OFTEN") ? getenv("LIFT_OFTEN") : "tools/lift/often.bin", "rb")) { uint32_t a = 0x80004000u; for (int c; (c = fgetc(f)) != EOF; a += 32) for (int b = 0; b < 8; b++) if (c >> b & 1) often.insert(a + 4 * b); fclose(f); }
+    // which pieces ran in recorded play, and which in nearly every picture of it: a bit for each instruction of the game's code, from tools/often.py
+    for (auto& [name, into] : {pair<const char*, set<u32>*>{"tools/lift/always.bin", &always}, {getenv("LIFT_OFTEN") ? getenv("LIFT_OFTEN") : "tools/lift/often.bin", &often}}) if (FILE* f = fopen(name, "rb")) { uint32_t a = 0x80004000u; for (int c; (c = fgetc(f)) != EOF; a += 32) for (int b = 0; b < 8; b++) if (c >> b & 1) into->insert(a + 4 * b); fclose(f); }
     return true;
 }
 
@@ -1040,11 +1040,12 @@ void Lift::run() {
     whole.assign(N, 1); { int most = -1; for (int k = 0; k < N; k++) { for (int q = 0; q < ins[k].n; q++) most = std::max(most, by[ins[k].first + q]); whole[k] = most <= k; } }
     // ---- places. A piece begins where something jumps to, or where it can. The pieces that ran in recorded play stand in a row,
     // in the game's order, and the others behind all of them: a PS3 fetches 128 bytes at a time and keeps 32 KB, and half of
-    // what the game's functions consist of hardly ever runs. Where a piece went on into one that is elsewhere now, a jump
+    // what the game's functions consist of hardly ever runs. First of all come those that run in every picture of a match: that
+    // is what the 512 KB behind the 32 have to hold. Where a piece went on into one that is elsewhere now, a jump
     // follows it; a jump over such a piece is turned around, so that what usually happens needs none.
-    struct Piece { int from, to; bool hot; int link; bool turned; }; vector<Piece> pieces;
-    for (int k = 0; k < N; k++) { if (!k || ins[k].leader || ins[k].at != ins[k - 1].at + 4) pieces.push_back({k, k, often.count(ins[k].at) != 0, -1, false}); pieces.back().to = k + 1; }
-    vector<int> row; for (int hot = 1; hot >= 0; hot--) for (int p = 0; p < int(pieces.size()); p++) if (pieces[p].hot == bool(hot)) row.push_back(p);
+    struct Piece { int from, to, hot; int link; bool turned; }; vector<Piece> pieces;
+    for (int k = 0; k < N; k++) { if (!k || ins[k].leader || ins[k].at != ins[k - 1].at + 4) pieces.push_back({k, k, always.count(ins[k].at) ? 2 : often.count(ins[k].at) ? 1 : 0, -1, false}); pieces.back().to = k + 1; }
+    vector<int> row; for (int hot = 2; hot >= 0; hot--) for (int p = 0; p < int(pieces.size()); p++) if (pieces[p].hot == hot) row.push_back(p);
     for (size_t r = 0; r < row.size(); r++) {
         const int p = row[r]; Piece& P = pieces[p]; const Ins& last = ins[P.to - 1]; if (P.to >= N || ins[P.to].at != last.at + 4 || (r + 1 < row.size() && row[r + 1] == p + 1)) continue;
         Op* o = last.n ? &ops[last.first + last.n - 1] : nullptr; if (o && ((o->kind == 1 && !(o->w & 1)) || o->w == 0x4E800020 || o->w == 0x4E800420)) continue;
