@@ -38,6 +38,13 @@ Fighters fighters() {
     }
     return r;
 }
+// The number that the match's next object gets. It has to be above the ones that are there: objects are looked up by it, and two
+// with the same one end the game
+uint32_t serial() {
+    const uint32_t tasks = get(game::SDA - 17336); uint32_t most = 0xFFFF; if (!tasks) return at(SERIAL);
+    for (int i = 0; i < 18; i++) { int n = 0; for (uint32_t t = get(tasks + (i < 17 ? 0x14 + 4 * i : 0x130)); t && n < 4096; t = get(t + 8), n++) { const uint32_t id = get(t + 0x28); if (id < 0x20000 && id > most) most = id; } }
+    return most + 1;
+}
 int s_on = -1; unsigned s_seed; std::string s_text; FILE* s_file;
 // The disc's own setting for items is "medium", and a new saved game begins with it. A pack is played without: its makers give out a
 // saved game that says so. This comes before the saved game is read, so whoever wants items keeps them.
@@ -51,7 +58,7 @@ void begin() {
     if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
     static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;
-    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = 0x10000; }
+    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = serial(); }
     was = match;
 }
 void end() {
