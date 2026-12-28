@@ -512,6 +512,7 @@ void Lift::run() {
         struct After { State& s; int& r; ~After() { if (r >= 0 && r != 1 && r != 2 && r != 13 && !(s.known >> r & 1)) s.near |= 1u << r; } } after{s, sum_to};
         auto hw = [&](unsigned a, int d) { if (a && s.near >> a & 1) return true; if (!a || !(s.known >> a & 1) || fifo(a, d)) return false; u32 e = s.val[a] + d; return e >> 25 == 0xCC000000u >> 25 || (e >= 0xC0000000u && e < 0xC1800000u) || (e >= 0xD0000000u && e < 0xD4000000u); };
         auto hwtrap = [&](unsigned a) { if (a != 1 && a != 2 && a != 13) need(a); if (emit) hardware.insert(pc); trap("hardware register"); };
+        const bool nowhere = asks.to && game::unsure(pc) && i.a && i.a != 1 && i.a != 2 && i.a != 13 && !(s.known >> i.a & 1);
         auto lt = [&](int r, int x, int rc) { (void)x; if (rc) E(test(r)); };
 
         if (emit && !fast.empty()) {
@@ -615,6 +616,7 @@ void Lift::run() {
         case 28: E(w); set(i.a, true, true); break;
         case 29: E(w); set(i.a, true, true); if (w & 0x8000) E(test(i.a)); break;
         case 32: case 33: case 34: case 35: case 40: case 41: case 42: case 43: case 48: case 49: case 50: case 51: {
+            if (nowhere) { hwtrap(i.a); if (i.op & 1) { set(i.a, true, true); sum_to = i.a; } if (i.op < 48) set(i.d, true, true); else if (i.op < 50) single(i.d); break; }
             if (hw(i.a, i.imm)) { hwtrap(i.a); if (i.op & 1) { set(i.a, true, true); sum_to = i.a; } if (i.op < 48) set(i.d, true, true); break; }
             bool up = i.op & 1, fl = i.op >= 48; int d = i.imm; bool skip = !fl && (i.d == 2 || i.d == 13); if (skip) { note("base register kept"); break; }
             const bool lha = i.op == 42 || i.op == 43;
@@ -625,6 +627,7 @@ void Lift::run() {
             if (!fl) { bool h = i.op == 32 && holds(fixed(i.a, i.imm)); set(i.d, true, i.op < 42); if (h) s.near |= 1u << i.d; } else if (i.op < 50) { single(i.d); if (emit && !up && b != 2) loaded[0] = loaded[1] = {b, d}; } break; }
         case 36: case 37: case 38: case 39: case 44: case 45: case 52: case 53: case 54: case 55: {
             int d = i.imm; bool up = i.op & 1;
+            if (nowhere) { hwtrap(i.a); if (up) { set(i.a, true, true); sum_to = i.a; } break; }
             if (fifo(i.a, d) && i.op == 54) bad("double to the fifo");
             if (fifo(i.a, d) && i.op == 52) { floats(1); break; }
             if (fifo(i.a, d)) { const int plain = up && i.op < 56 ? i.op & ~1 : i.op; int n = plain == 38 ? 1 : plain == 44 ? 2 : 4; if (up) { E(Df(14, i.a, i.a, d)); s.val[i.a] += d; } if (i.d == 2 && i.op < 48) bad("r2 stored"); if (emit) { place(); E(Df(plain, i.d, 2, fifo_at)); fifo_at += n; } note("graphics fifo"); break; }

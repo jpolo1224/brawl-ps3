@@ -245,6 +245,13 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
     }
     if (form) {  // a register of the hardware, or memory seen without the cache
         const uint32_t e = (a ? ra : 0) + (op == 31 ? rb : uint32_t(int32_t(int16_t(w)))), v = d == 2 ? game::SDA2 : c->gpr[d];
+        if (e < game::NOWHERE) {
+            static uint32_t said[32], n; bool is = false; for (uint32_t q = 0; q < n; q++) is |= said[q] == pc;
+            if (!is && n < 32) { said[n++] = pc; ps3_log("[net] nothing is at %04x, which the game goes to at %08x\n", unsigned(e), unsigned(pc)); }
+            if (form & 1) c->gpr[a] = e;
+            if (form < 36 || (form >= 40 && form < 44)) c->gpr[d] = 0; else if (form >= 48 && form < 52) { c->fpr[d] = 0; if (form < 50) at<double>(PS1 + 8 * d) = 0; }
+            return;
+        }
         ps3_drain_fifo();
         if (form & 1) c->gpr[a] = e;
         switch (form & ~1u) {

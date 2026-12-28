@@ -88,6 +88,14 @@ constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u
 constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u}, NEXT_PICTURE = 0x801E892Cu;
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
+// The game's own way of playing over the network is never begun with the plug-in, but its screens still go through the objects
+// that begin it. A Wii would stop there; where the plug-in is made for, what is read through no address at all is 0 and what is
+// written is gone. So the loads and stores of that part of the game are ours (runtime.cpp), which look at the address first.
+struct Part { uint32_t from, to; };
+constexpr Part UNSURE[] = {{0x800C7000u, 0x800D5000u}, {0x8013D000u, 0x8014C000u}};
+constexpr uint32_t NOWHERE = 0x10000u;  // addresses below it are none
+inline bool unsure(uint32_t pc) { for (const Part& p : UNSURE) if (pc >= p.from && pc < p.to) return true; return false; }
+
 // Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line
 // of 128 bytes that is in none of its caches (tools/cache.cpp says where it waits). Before the instruction at `at`: the word
 // at reg + index + offset is an address (when `follow`), and the lines at that + near and that + far are asked for (far 0:
