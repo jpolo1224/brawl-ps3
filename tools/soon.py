@@ -13,8 +13,8 @@ for l in open(A):
     if not -32000 < imm + d < 32000: left += 1; continue
     new.append((p, d))
 i = s.rindex('}, ', 0, s.index('{0, 0}') if '{0, 0}' in s else len(s)) if False else s.rindex('}', 0, s.index('};', s.index('BY_DISTANCE'))) + 1
-rows = [', '.join('{0x%08Xu, %d}' % e for e in new[k:k + 8]) for k in range(0, len(new), 8)]
-open(H + 'ahead.h', 'w').write(s[:i] + ',\n    // the many small ones (MANY=64)\n    ' + ',\n    '.join(rows) + s[i:])
+if new: rows = [', '.join('{0x%08Xu, %d}' % e for e in new[k:k + 8]) for k in range(0, len(new), 8)]
+if new: open(H + 'ahead.h', 'w').write(s[:i] + ',\n    // the many small ones (MANY=64)\n    ' + ',\n    '.join(rows) + s[i:])
 code = []; data = []
 for l in open(C):
     f = l.split(); p = int(f[0], 16)

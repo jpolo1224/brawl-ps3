@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# events.py <trace.bin> <map.bin> <image.bin> <out.ev>: a recording of the game (ps3/src/runtime.cpp) as tools/ahead.cpp wants it: kind (0 load,
+# events.py <trace.bin> <map.bin> <image.bin> <out.ev> [the recorder's map.bin]: a recording of the game (ps3/src/runtime.cpp) as tools/ahead.cpp wants it: kind (0 load,
 # 1 store, 2 asked for already, 3 a line of code), the instruction's place (0: one that cannot ask for more), address, tenths of a cycle before it
 import sys, struct, array, bisect
-T, M, D, O = sys.argv[1:]; t = array.array('I'); t.frombytes(open(T, 'rb').read()); t.byteswap(); n = len(t) - 1; at = t[0] // 4; w = t[1 + at:] + t[1:1 + at]
+T, M, D, O = sys.argv[1:5]; t = array.array('I'); t.frombytes(open(T, 'rb').read()); t.byteswap(); n = len(t) - 1; at = t[0] // 4; w = t[1 + at:] + t[1:1 + at]
 m = array.array('I'); m.frombytes(open(M, 'rb').read()); m.byteswap(); d = open(D, 'rb').read()   # the game's memory with every module in its place (LIFT_IMAGE)
 W = array.array('I'); W.frombytes(open(M[:-7] + 'words.bin', 'rb').read()); W.byteswap()
 def ins(a): return struct.unpack_from('>I', d, a - 0x80000000)[0]
@@ -19,9 +19,13 @@ def block(a):
         else: continue
         acc.append((int(store), p if hook else 0, since * 22)); since = 0
     return range(0x10000000 + f >> 7, (0x10000000 + max(l, f + 4) - 1 >> 7) + 1), acc, since * 22
+# a program that records has longer code: given its own map as well, what it asks for of its code is put where <map.bin> has it
+theirs = {}
+if len(sys.argv) > 5: r = array.array('I'); r.frombytes(open(sys.argv[5], 'rb').read()); r.byteswap(); theirs = {r[2 * i + 1] & ~3: m[2 * i + 1] & ~3 for i in range(E - 1, -1, -1)}
 o = array.array('I'); cur = None; k = 0; left = 0; odd = blocks = lost = 0
 for x in w:
     if not x or x >> 24 == 0x7F: continue
+    if 0xC0000000 <= x < 0xC2000000: h = (x ^ 0xC0000000) - 0x10280; o.extend((2, 0, 0x10000000 + theirs.get(h, h), left)); left = 0; continue      # its own code (CODE_AT in lift.h)
     if x >> 30 == 1: o.extend((2, 0, x ^ 0xC0000000, left)); left = 0; continue
     if not x >> 31:
         a = x | 0x80000000

@@ -50,15 +50,15 @@ int main(int c, char** v) {
                         const u64 key = u64(e.pc) << 32 | u32(d); if (find(had.begin(), had.end(), key) != had.end()) continue; had.push_back(key); G[key] += min(double(l.wait[k]), double(lead)); } }
                 if (!l.e[k].kind && l.e[k].pc) ld.push_back(k); } });
         for (auto& x : t) x.join();
-        unordered_map<u64, double> sum; for (auto& G : g) for (auto& e : G) if (e.second > 700) sum[e.first] += e.second;
+        unordered_map<u64, double> sum; for (auto& G : g) for (auto& e : G) if (e.second > (getenv("MANY") ? 300 : 700)) sum[e.first] += e.second;
         unordered_map<u32, u32> ran; for (size_t i = 0; i < learn; i++) for (auto& e : L[i].e) if (!e.kind) ran[e.pc]++;
-        vector<pair<double, u64>> o; for (auto& e : sum) { const double net = e.second - 4.0 * ran[u32(e.first >> 32)]; if (net > (getenv("MANY") ? 1500 : 2500) && find(dead.begin(), dead.end(), e.first) == dead.end()) o.push_back({net, e.first}); } sort(o.rbegin(), o.rend()); if (o.empty()) break;
+        vector<pair<double, u64>> o; for (auto& e : sum) { const double net = e.second - 4.0 * ran[u32(e.first >> 32)] - (getenv("MANY") ? 30.0 * double(learn) : 0); if (net > (getenv("MANY") ? 1500 : 2500) && find(dead.begin(), dead.end(), e.first) == dead.end()) o.push_back({net, e.first}); } sort(o.rbegin(), o.rend()); if (o.empty()) break;
         // MANY=<n>: that many at a time, all or none (halves of it when they do not help); for the many small ones
         if (const char* many = getenv("MANY")) { vector<pair<double, u64>> top; vector<u32> had;
             for (auto& x : o) { const u32 p = u32(x.second >> 32); if (find(had.begin(), had.end(), p) != had.end()) continue; auto w = asks.find(p); if (w != asks.end() && w->second.size() >= 3) continue; had.push_back(p); top.push_back(x); if (top.size() == size_t(atoi(many))) break; }
             if (top.empty()) break;
             auto sift = [&](auto& self, size_t a, size_t b) -> void { Asks add = asks; for (size_t q = a; q < b; q++) add[u32(top[q].second >> 32)].push_back(int(u32(top[q].second))); auto with = all(add, false); double s = 0; for (size_t i = 0; i < learn; i++) s += now[i] - with[i];
-                if (s > 250.0 * double(learn) * double(b - a)) { asks = add; now = with; return; } if (b - a <= 2) { for (size_t q = a; q < b; q++) dead.push_back(top[q].second); return; } self(self, a, (a + b) / 2); self(self, (a + b) / 2, b); };
+                if (s > (600.0 + 30.0 * double(learn)) * double(b - a)) { asks = add; now = with; return; } if (b - a <= 2) { for (size_t q = a; q < b; q++) dead.push_back(top[q].second); return; } self(self, a, (a + b) / 2); self(self, (a + b) / 2, b); };
             sift(sift, 0, top.size()); now = all(asks, true); fprintf(stderr, "round %d:", n); for (size_t i = 0; i < L.size(); i++) fprintf(stderr, "%s %.3f", i == learn ? " |" : "", now[i] / 3.2e6); fputs("\n", stderr); continue; }
         // the best few, gone through in full
         vector<pair<double, u64>> top, good; for (auto& x : o) { bool near = false; for (auto& y : top) if (y.second >> 32 == x.second >> 32 && abs(int(u32(y.second)) - int(u32(x.second))) < 64) near = true; if (!near) top.push_back(x); if (top.size() == 8) break; }
