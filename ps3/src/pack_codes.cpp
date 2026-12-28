@@ -13,6 +13,7 @@ void pack_card_start(); FILE* pack_card_file(const char* name);
 namespace {
 constexpr uint32_t START = 0x8000192Cu, NEXT = 0x80001930u, REGISTERS = 0x80001808u, BLOCKS = REGISTERS + 0x40u;
 constexpr uint32_t LISTS = 0x80550000u, LISTS_END = 0x80580000u, LIST = 0x80566528u, SECOND = 0x80550010u, HEAD = 0x00D0C0DEu;
+constexpr uint32_t BACK = 0x800017F0u;  // where such a list goes back to
 constexpr uint32_t CARD_READY = 0x805664ECu;  // the list asks here whether there is a card
 struct Laid { uint32_t from, to; std::vector<uint8_t> is; };
 std::vector<Laid> s_laid; const game::Range* s_code; uint32_t s_codes;
@@ -110,9 +111,14 @@ bool walk(State& s) {
             if (inRam(a, n) && inRam(b, n)) for (uint32_t k = 0; k < n; k++) at<uint8_t>(b + k) = at<uint8_t>(a + k); else strange();
             break; }
         case 6:
-            if (t == 0) { if (on) return true; s.pc += v * 8; break; }
-            if (t == 1 || t == 2) { s.pc += v * 8; break; }
-            if (t == 3) break;
+            if (t == 0) {
+                if (on && !(line >= LISTS && line < LISTS_END)) {  // a list that a plug-in has read: it ends with a piece made there and then, that only goes back
+                    if (at(s.pc) == 0x81FF17F0u && at(s.pc + 4) == 0x38800000u && at(s.pc + 8) == 0x4E800020u) { static unsigned said; if (said++ < 4) ps3_log("[codes] a list read later ends at %08x, back to %08x\n", unsigned(line), unsigned(at(BACK))); s.pc = at(BACK); break; }
+                    strange(); s.pc += v * 8; break;
+                }
+                if (on) return true;
+                s.pc += v * 8; break; }
+            if (t <= 3) { if (on && !(line >= LISTS && line < LISTS_END)) strange(); if (t < 3) s.pc += v * 8; break; }
             if (t == 6) { if (on) strange(); break; }  // a switch: no pack has one so far
             if (t == 7) { if (w & 1) s.off >>= 1; const bool was = s.off & 1; s.off = s.off << 1 | uint32_t(was); if (!was) { const uint32_t a = base >> 16; if (a < v >> 16 || a >= (v & 0xFFFF)) s.off |= 1; } break; }
             strange(); break;
