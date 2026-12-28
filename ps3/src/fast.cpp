@@ -56,5 +56,7 @@ extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)ze
     (void*)fast_echo, (void*)fast_blend, (void*)fast_angles, (void*)fast_key4, (void*)fast_key6, (void*)fast_delay};
 #ifndef FAST_TEST
 using Hook = uint32_t(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); Hook fast_material, fast_colours, fast_shape;   // fast_draw.cpp
-extern "C" Hook* const ps3_hooks[] = {fast_material, fast_colours, fast_shape};   // in the order of game::HOOKS
+uint32_t ps3_hook_ways[3][6];   // how often each piece of ours went which way since the last report (gx_front.cpp)
+template <int N, Hook* F> uint32_t counted(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h) { const uint32_t r = F(a, b, c, d, e, f, g, h); ps3_hook_ways[N][r]++; return r; }
+extern "C" Hook* const ps3_hooks[] = {counted<0, fast_material>, counted<1, fast_colours>, counted<2, fast_shape>};   // in the order of game::HOOKS
 #endif

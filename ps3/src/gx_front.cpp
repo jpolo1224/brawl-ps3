@@ -511,6 +511,11 @@ void housekeeping() {
         std::memcpy(was, now, sizeof was); n0 = frames;
     }
     { static uint64_t n0; if (n0) ps3_report_counts(double(frames - n0)); n0 = frames; }
+    {   // what comes before a shape is drawn: how often ours did it, by where it went on (0: the game did it itself)
+        static uint64_t n0; extern uint32_t ps3_hook_ways[3][6]; const double p = double(frames - n0); char o[300]; int n = 0;
+        for (auto& w : ps3_hook_ways) { for (auto& v : w) { if (n < 280) n += std::snprintf(o + n, sizeof o - n, " %.0f", n0 ? double(v) / p : 0.0); v = 0; } if (n < 280) n += std::snprintf(o + n, sizeof o - n, " /"); }
+        if (n0) ps3_log("[gx] ways of our own pieces a picture:%s\n", o); n0 = frames;
+    }
     {
         static uint64_t idle, time; const uint64_t i = kernel_idle(); static uint64_t sounds; const uint64_t f = dsp_frames();
         if (time) ps3_log("[gx] the game's side: %.0f%% of the time at work, %.1f blocks of sound a second, %u lost so far\n", 100.0 - 100.0 * double(i - idle) / double(t - time), double(f - sounds) * 79800000.0 / double(t - time), unsigned(hw_blocks_lost()));
