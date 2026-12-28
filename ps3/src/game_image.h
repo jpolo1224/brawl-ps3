@@ -82,7 +82,11 @@ constexpr Ahead AHEAD[] = {{0, 0, 0, 0, false, 0, 0}};
 
 struct Image {
     uint8_t* mem;          // stands for MEM1
+#ifdef __PPU__
     Range code[320]; int codes = 0;
+#else
+    Range code[8192]; int codes = 0;   // a mod's hooks are a piece each (tools/lift/codes.cpp)
+#endif
     Range bss[MODULES + 1]; int bsses = 0;
     // called for every word a module's relocations fill with an address
     void (*pointer)(void* user, uint32_t at, uint32_t value) = nullptr; void* user = nullptr;

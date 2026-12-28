@@ -50,6 +50,8 @@ bool Lift::load(const string& disc) {
         // entered from outside: what it runs first and last, and where calls to what is not there go
         for (int k = 0; k < 3; k++) if (const uint8_t sec = f[0x30 + k]) entries.insert((m.at[sec] & ~1u) + game::be32(&f[0x34 + 4 * k]));
     }
+    // LIFT_CODES=<.gct>[@address-end]: a mod's patches; where its list lies is said in its gc.txt
+    if (const char* name = getenv("LIFT_CODES")) { string f = name; u32 from = 0x80550000u, to = 0x80566000u; if (const size_t q = f.find('@'); q != string::npos) { if (sscanf(f.c_str() + q, "@%x-%x", &from, &to) != 2) return false; f.resize(q); } if (!codes(rd(f), from, to - from)) return false; }
     sort(im.code, im.code + im.codes, [](const game::Range& a, const game::Range& b) { return a.from < b.from; });
     // what is asked for ahead: tools/lift/ahead.h, or for a test LIFT_AHEAD=<file with "place distance" lines>
     if (const char* name = getenv("LIFT_AHEAD")) { if (FILE* f = fopen(name, "r")) { char s[200]; unsigned p; int d; while (fgets(s, sizeof s, f)) if (sscanf(s, "%x %d", &p, &d) == 2) ahead[p].push_back(d); fclose(f); } }

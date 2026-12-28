@@ -54,6 +54,7 @@ struct Lift {
     uint32_t after_call = 0, after_call2 = 0;  // floats (and second halves) that some code reads after a call, besides those a function has to keep
     std::vector<uint8_t> save;                // per instruction: part of saving or restoring a whole float register
     bool load(const std::string& disc);
+    bool codes(const std::vector<uint8_t>& gct, uint32_t list, uint32_t room);   // a mod's patches, codes.cpp
     void run();
     int at(uint32_t a) const { return a < game::MEM1 || a >= game::IMAGE_END ? -1 : index[(a - game::MEM1) >> 2]; }
 };
