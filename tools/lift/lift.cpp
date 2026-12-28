@@ -737,7 +737,7 @@ void Lift::run() {
             case 146: E(Df(36, i.d, 13, ctx::MSR)); break;
             case 371: E(w); if (((w >> 16 & 31) | (w >> 6 & 0x3E0)) == 269) { E(Df(32, 2, 13, ctx::DATE)); E(Xf(31, i.d, i.d, 2, 266)); } set(i.d, true); note("clock"); break;
             case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
-            case 467: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1) E(w); else if (n == 9 && k + 1 < N && !ins[k + 1].leader && ins[k + 1].at == pc + 4 && (ins[k + 1].w == 0x4E800421u || ins[k + 1].w == 0x4E800420u)) {
+            case 467: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1) E(w); else if (n == 22) trap("the timer"); else if (n == 9 && k + 1 < N && !ins[k + 1].leader && ins[k + 1].at == pc + 4 && (ins[k + 1].w == 0x4E800421u || ins[k + 1].w == 0x4E800420u)) {
                     // right before a jump to there: looked up at once
                     int f = i.d; if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); note("jump looked up");
                     if (const u32 to = usual(pc + 4)) { const u32 lo = to & 0xFFFF; E(Df(15, 2, i.d, int(int16_t(0x10000 - (to >> 16))))); E(10u << 26 | 28u << 21 | 2u << 16 | lo); } }
