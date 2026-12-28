@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <sys/stat.h>
+extern "C" uint32_t ps3_ours; uint64_t kernel_idle();
 namespace {
 constexpr uint32_t SCENES = 0x805A0060u, FRAMES = 0x901812A0u, RANDOM[3] = {0x805A00BCu, 0x805A0424u, 0x8059FF58u}, SERIAL = 0x8059C668u, GLOBAL = 0x805A00E0u, ENTRIES = 0x80624780u;
 #define DEBUG "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/"
@@ -53,8 +54,17 @@ void items() {
     const uint32_t records = get(get(GLOBAL) + 0x24); if (!records) return;
     uint8_t* often = ram(records + 0x810); if (*often != 2) return; *often = 0; done = true;
 }
+// debug/pieces.txt: every other frame the game does all itself that our pieces (fast_big.cpp, fast_draw.cpp) do, and the log says
+// how long both kinds took. One match, one clock speed: what stays between them is what the pieces are worth
+void compare() {
+    static int on = -1; if (on < 0) { FILE* f = std::fopen(DEBUG "pieces.txt", "r"); on = f != nullptr; if (f) std::fclose(f); } if (!on) return;
+    static uint64_t from, idle, took[2]; static uint32_t many[2]; const uint64_t t = ticks(), i = kernel_idle();
+    if (from) { const uint64_t w = (t - from) - (i - idle); if (w < 79800000 / 20) { took[ps3_ours] += w; many[ps3_ours]++; } }
+    from = t; idle = i; ps3_ours ^= 1;
+    if (many[1] == 600) { ps3_log("[pieces] a frame of the game's side: %.3f ms with our pieces, %.3f without\n", double(took[1]) / 79800.0 / many[1], double(took[0]) / 79800.0 / (many[0] ? many[0] : 1)); took[0] = took[1] = 0; many[0] = many[1] = 0; }
+}
 void begin() {
-    items();
+    items(); compare();
     if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
     static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;

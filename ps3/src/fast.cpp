@@ -57,9 +57,15 @@ extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)ze
 #ifndef FAST_TEST
 using Hook = uint32_t(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); Hook fast_material, fast_colours, fast_shape, fast_cameras, fast_lights;   // fast_draw.cpp, fast_big.cpp
 using Whole = uint64_t(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); Whole fast_light_set, fast_skin, fast_bone_of, fast_mixed_bone, fast_bone;   // fast_big.cpp
-extern "C" { uint32_t ps3_hook_ways[5][6], ps3_big_ways[5][2]; };   // how often each piece of ours went which way since the last report (gx_front.cpp)
-template <int N, Hook* F> uint32_t counted(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h) { const uint32_t r = F(a, b, c, d, e, f, g, h); ps3_hook_ways[N][r]++; return r; }
+extern "C" { uint32_t ps3_ours = 1;   // 0: the game does it all itself, for comparing (frames.cpp)
+uint32_t ps3_hook_ways[5][6], ps3_big_ways[5][2], ps3_loop_ways[4][2]; };   // how often each piece of ours went which way since the last report (gx_front.cpp)
+template <int N, Hook* F> uint32_t counted(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h) { if (!ps3_ours) return 0; const uint32_t r = F(a, b, c, d, e, f, g, h); ps3_hook_ways[N][r]++; return r; }
 extern "C" Hook* const ps3_hooks[] = {counted<0, fast_material>, counted<1, fast_colours>, counted<2, fast_shape>, counted<3, fast_cameras>, counted<4, fast_lights>};   // in the order of game::HOOKS
-template <int N, Whole* F> uint64_t noted(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i) { const uint64_t r = F(a, b, c, d, e, f, g, h, i); ps3_big_ways[N][r != ~0ull]++; return r; }
+template <int N, Whole* F> uint64_t noted(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i) { if (!ps3_ours) return ~0ull; const uint64_t r = F(a, b, c, d, e, f, g, h, i); ps3_big_ways[N][r != ~0ull]++; return r; }
 extern "C" Whole* const ps3_big[] = {noted<0, fast_light_set>, noted<1, fast_skin>, noted<2, fast_bone_of>, noted<3, fast_mixed_bone>, noted<4, fast_bone>};   // in the order of game::BIG
+using Turns = uint32_t(uint32_t*, uint32_t); Turns fast_some_bones, fast_all_bones, fast_shapes, fast_sorted_shapes;
+template <int N, Turns* F> uint32_t turned(uint32_t* r, uint32_t sp) {
+    if (!ps3_ours) { if (N == 3) return r[21 - 14] < r[18 - 14] ? 1 : 2; const uint32_t next = *ram(r[(N == 0 ? 19 : N == 1 ? 20 : 22) - 14]); if (next == 1) return 2; if (N == 2 || next == 2) return 1; }
+    const uint32_t w = F(r, sp); ps3_loop_ways[N][w - 1]++; return w; }
+extern "C" Turns* const ps3_loops[] = {turned<0, fast_some_bones>, turned<1, fast_all_bones>, turned<2, fast_shapes>, turned<3, fast_sorted_shapes>};   // in the order of game::LOOPS
 #endif

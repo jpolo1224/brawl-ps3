@@ -64,7 +64,7 @@ G=$O/../from/ps3/src/game_image.h; [ -z "$TREE" ] || G=$R/ps3/src/game_image.h
 "$B-nm" -S "$R/out/game.elf" > "$O/sizes.txt"; python3 -I - "$G" "$O/sizes.txt" <<'P'
 import re, sys
 s = open(sys.argv[1]).read(); size = {q[3]: int(q[1], 16) // 8 for q in (l.split() for l in open(sys.argv[2])) if len(q) == 4}
-for name, table in (('HOOKS', 'ps3_hooks'), ('BIG', 'ps3_big')):
+for name, table in (('HOOKS', 'ps3_hooks'), ('BIG', 'ps3_big'), ('LOOPS', 'ps3_loops')):
     n = len(re.findall('0x[0-9A-Fa-f]{8}u', re.search(r'\b%s\[\] = \{(.*?)\};' % name, s, re.S)[1]))
     print(table, size.get(table), 'of', n)
     if size.get(table) != n: sys.exit('the game\'s code and our pieces are from two versions')

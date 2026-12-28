@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <sysutil/sysutil.h>
 #include <unistd.h>
-extern "C" uint32_t ps3_hook_ways[5][6], ps3_big_ways[5][2];   // fast.cpp
+extern "C" uint32_t ps3_hook_ways[5][6], ps3_big_ways[5][2], ps3_loop_ways[4][2];   // fast.cpp
 uint32_t hw_blocks_lost();                // hw.cpp
 
 void dsp_status(); uint64_t kernel_idle(), dsp_frames(), dsp_ticks(), ps3_fed_ticks(), ps3_feeds();
@@ -516,6 +516,7 @@ void housekeeping() {
         static uint64_t n0; const double p = double(frames - n0); char o[500]; int n = 0;
         for (auto& w : ps3_hook_ways) { for (auto& v : w) { if (n < 460) n += snprintf(o + n, sizeof o - n, " %.0f", n0 ? double(v) / p : 0.0); v = 0; } if (n < 460) n += snprintf(o + n, sizeof o - n, " /"); }
         for (auto& w : ps3_big_ways) for (auto& v : w) { if (n < 460) n += snprintf(o + n, sizeof o - n, " %.0f", n0 ? double(v) / p : 0.0); v = 0; }
+        if (n < 460) n += snprintf(o + n, sizeof o - n, " /"); for (auto& w : ps3_loop_ways) for (auto& v : w) { if (n < 460) n += snprintf(o + n, sizeof o - n, " %.0f", n0 ? double(v) / p : 0.0); v = 0; }
         if (n0) ps3_log("[gx] ways of our own pieces a picture:%s\n", o); n0 = frames;
     }
     {

@@ -522,6 +522,9 @@ void Lift::run() {
             if (pc == game::ROOT) { E(63u << 26 | 1u << 21 | 1u << 11 | 22u << 1); E(0x4E800020); note("square root"); }
         }
         if (emit) if (auto h = big.find(pc); h != big.end()) { E(0x7D8802A6); E(Df(32, 2, 13, ctx::BIG)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800421); E(0x7D8803A6); note("our function, or the game's"); }
+        if (emit) if (auto h = loops.find(pc); h != loops.end()) {
+            E(Df(32, 2, 13, ctx::LOOP)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800421);
+            int way = 0; for (u32 to : game::LOOP_TO[h->second]) { E(Df(11, 0, 3, ++way)); E(0x40820008); buf.push_back({0x48000000u, to, 1}); } note("our turns of a loop"); }
         if (emit) if (auto h = hooks.find(pc); h != hooks.end()) {
             for (int r = 0; r < 7; r++) E(mr(3 + r, 25 + r)); E(mr(10, 1)); E(Df(32, 2, 13, ctx::HOOK)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800421);
             int way = 0; for (u32 to : game::HOOK_TO[h->second]) { if (!to) break; E(Df(11, 0, 3, ++way)); E(0x40820008); buf.push_back({0x48000000u, to, 1}); } note("our piece of a function"); }
@@ -881,7 +884,7 @@ void Lift::run() {
                 vector<int> body; std::set<int> been; vector<int> todo{f};
                 while (!todo.empty()) { int k = todo.back(); todo.pop_back();
                     for (; ; k++) { if (k < 0 || k >= N) { all = ALL_; break; } if (k != f && (begins_[k] || hle.count(ins[k].at))) { all |= loses(k); break; } if (!been.insert(k).second) break; body.push_back(k); if (body.size() > 6000) { all = ALL_; break; }
-                        if (waits.count(ins[k].at) || soft.count(ins[k].at)) all |= 0x19u; if (hooks.count(ins[k].at) || big.count(ins[k].at)) all |= ALL_;
+                        if (waits.count(ins[k].at) || soft.count(ins[k].at)) all |= 0x19u; if (hooks.count(ins[k].at) || big.count(ins[k].at) || loops.count(ins[k].at)) all |= ALL_;
                         all |= here(k); const Way y = way(k);
                         if (y.call) all |= target[k] >= 0 && !y.pointer ? loses(target[k]) : ALL_;
                         else if (y.leaves) { if (y.pointer) all = ALL_; if (y.always) break; }

@@ -237,3 +237,58 @@ uint64_t fast_bone(uint32_t to, uint32_t size, uint32_t up, uint32_t up_size, ui
     else { const uint32_t x = r32(what + 4), y = r32(what + 8), z = r32(what + 12); w32(size, x); w32(size + 4, y); w32(size + 8, z); flags &= 0x3FFFFFFFu; }
     return w & 0x10 ? flags | 0x10000000u : flags & 0x0FFFFFFFu;
 }
+
+// ---- Loops (game::LOOPS). They get the game's r14 to r31 to read and to change, and its stack, do as many turns as they can,
+// and say where the game goes on: at the turn that they leave to it, or behind the loop.
+namespace big_ones {
+// What a bone stands like when no animation speaks of it
+void at_rest(uint32_t n, uint32_t to) {
+    const uint32_t k = r32(n + 20); uint32_t w = 0;
+    if (k & 8) { w = 24; const uint32_t one = r32(game::SDA2 - 24960); w32(to + 4, one); w32(to + 8, one); w32(to + 12, one); }
+    else { if (k & 16) w = 16; const uint32_t x = r32(n + 32), y = r32(n + 36), z = r32(n + 40); w32(to + 4, x); w32(to + 8, y); w32(to + 12, z); }
+    if (k & 4) { for (int i = 0; i < 12; i++) w32(to + 28 + 4 * i, i % 5 ? 0 : 0x3F800000u); w |= 32; }
+    else { const float x = f(n + 44), y = f(n + 48), z = f(n + 52), by = f(game::SDA2 - 24956); fast_angles(to + 28, by * x, by * y, by * z); f(to + 16, x); f(to + 20, y); f(to + 24, z); }
+    if (k & 2) w |= 64; else { const uint32_t x = r32(n + 56), y = r32(n + 60), z = r32(n + 64); w32(to + 40, x); w32(to + 56, y); w32(to + 72, z); }
+    if ((w & 96) == 96) w |= w & 8 ? 6 : 4;
+    w32(to, w | 0x80000001u | (k & 0x20 ? 0x400 : 0) | (k & 0x40 ? 0x800 : 0));
+}
+inline uint32_t half(uint32_t a) { return r8(a) << 8 | r8(a + 1); }
+// A model's bones, from its list of what hangs on what. `wanted`: a byte for each says whether it is still to be done
+struct Bones { uint32_t model, animation, listener, matrices, flags, sizes, list, wanted, to, plain, own, marks, sp; };
+// 0: the game has to do this one, 1: done, 2: done, and it was the last that was wanted
+int bone_step(const Bones& b, uint32_t cmd, uint32_t& off) {
+    const uint32_t kind = r8(cmd), i = half(cmd + 1), up = half(cmd + 3);
+    if (kind != 2) {
+        w32(b.list + off, i); off += 4; w32(b.flags + 4 * i, r32(b.flags + 4 * up)); copy(b.matrices + 48 * up, b.matrices + 48 * i, 6);
+        const uint32_t from = b.sizes + 12 * up, to = b.sizes + 12 * i; for (int k = 0; k < 12; k += 4) w32(to + k, r32(from + k)); return 1;
+    }
+    const bool heard = b.listener && r16(b.listener + 6) == i && r8(b.listener + 4) & 3; if (heard) return 0;
+    const int wanted = b.wanted ? int8_t(r8(b.wanted + i)) : 3; if (wanted < 2) return 1;
+    if (b.plain || (i && b.own)) return 0;
+    const uint32_t m = r32(b.model), names = r32(m + 20); if (!names) return 0; const uint32_t at_ = r32(m + names + 16 * (i + 1) + 20); if (!at_) return 0; const uint32_t n = m + names + at_;
+    uint32_t is = 0; if (b.animation) {
+        const uint32_t who = r32(r32(b.animation) + 56), id = r32(n + 12); uint64_t r = NOT_OURS;
+        if (who == 0x8019A874u) r = fast_mixed_bone(b.animation, b.to, id, 0, 0, 0, 0, 0, 0); else if (who == OF_ONE) r = bone_of(b.animation, b.to, id);
+        if (r == NOT_OURS) return 0; is = uint32_t(r);
+    }
+    if (!is || !r32(is)) { at_rest(n, b.to); is = b.to; }
+    if (r32(is) & 0x400) return 0;
+    const uint32_t k = r32(n + 16); uint32_t mine = i, its = up; if (!b.wanted) mine = k; else { const uint32_t over = r32(n + 92); its = over ? r32(n + over + 12) : 0; }
+    w32(b.list + off, k); off += 4;
+    const uint32_t mark = r32(n + 24), w = uint32_t(fast_bone(b.matrices + 48 * k, b.sizes + 12 * mine, b.matrices + 48 * up, b.sizes + 12 * its, r32(b.flags + 4 * up), is, 0, 0, b.sp));
+    w32(b.flags + 4 * k, (w & ~0xFFu) | mark); if (b.wanted) { if (mark) w32(b.marks, r32(b.marks) | 2); w8(b.wanted + i, 1); }
+    return wanted == 2 ? 2 : 1;
+}
+}
+#define R(n) r[(n) - 14]
+// The bones of a fighter that are asked for (80046A64)
+uint32_t fast_some_bones(uint32_t* r, uint32_t sp) {
+    using namespace big_ones; const Bones b = {R(20), R(21), R(22), R(17), R(18), R(23), r32(sp + 136), R(14), sp + 52, r8(sp + 128), r32(sp + 132), r32(sp + 240), sp};
+    for (uint32_t c = R(19);; c += 5) { if (r8(c) == 1) { R(19) = c; return 2; } const int s = bone_step(b, c, R(16)); if (!s) { R(19) = c; return 1; } if (s == 2) { R(19) = c + 5; return 2; } }
+}
+// All bones of a model (801A4E50)
+uint32_t fast_all_bones(uint32_t* r, uint32_t sp) {
+    using namespace big_ones; const Bones b = {R(21), R(14), R(22), R(18), R(19), R(16), R(30), 0, sp + 36, r8(sp + 112), r32(sp + 116), 0, sp};
+    for (uint32_t c = R(20);; c += 5) { if (r8(c) == 1) { R(20) = c; return 2; } if (!bone_step(b, c, R(17))) { R(20) = c; return 1; } R(29)++; }
+}
+#undef R

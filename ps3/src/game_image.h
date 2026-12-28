@@ -55,6 +55,9 @@ constexpr uint32_t HOOK_TO[][5] = {{0x801A1C7Cu, 0x801A1E3Cu, 0x801A1ED8u, 0x801
     {0x801AC86Cu, 0x801AC85Cu}, {0x801AC9A8u}};
 // Whole functions that ours (ps3_big, fast_big.cpp) stand in for, unless they say that this time the game's is needed
 constexpr uint32_t BIG[] = {0x8019EBACu, 0x801A3D68u, 0x8019B74Cu, 0x8019A874u, 0x801A85D8u};
+// The heads of loops where ours (ps3_loops, fast_big.cpp) does as many turns as it can: it may change the game's r14 to r31
+constexpr uint32_t LOOPS[] = {0x80047048u, 0x801A534Cu, 0x801A60C4u, 0x801A6358u};
+constexpr uint32_t LOOP_TO[][2] = {{0x80046B40u, 0x80047054u}, {0x801A4F1Cu, 0x801A5358u}, {0x801A5FA0u, 0x801A60D0u}, {0x801A629Cu, 0x801A6360u}};
 constexpr uint32_t SOFT[] = {0x801DCF24u, 0x801DCF38u};
 // Small functions that ours in fast.cpp stand in for, in their order: a copy, a fill, lines of zeros, and the four that write
 // lines of the cache back; the product of two matrices, the matrix that turns back, a turn as a matrix, a product with four

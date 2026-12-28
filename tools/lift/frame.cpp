@@ -30,14 +30,15 @@ namespace draws {
 }
 // ---- ours against the game's: ours goes first, on the memory itself; what it wrote is noted and put back
 typedef uint64_t Any(u32, u32, u32, u32, u32, u32, u32, u32, u32); typedef u32 Loop(u32, u32, u32, u32, u32, u32, u32, u32);
-struct Ours { const char* name; u32 at; Any* whole; Loop* loop; const u32* to; }; static const Ours OURS[] = {
+struct Ours { const char* name; u32 at; Any* whole; Loop* loop; const u32* to; uint32_t (*turns)(uint32_t*, uint32_t); vector<int> keeps; }; static const Ours OURS[] = {
     {"light set", 0x8019EBACu, ours::fast_light_set}, {"skin", 0x801A3D68u, ours::fast_skin}, {"bone of an animation", 0x8019B74Cu, ours::fast_bone_of}, {"bone of a mix", 0x8019A874u, ours::fast_mixed_bone}, {"bone", 0x801A85D8u, ours::fast_bone},
     {"material", 0x801A1A8Cu, nullptr, ours::draws::fast_material, game::HOOK_TO[0]}, {"colours", 0x801A1D2Cu, nullptr, ours::draws::fast_colours, game::HOOK_TO[1]}, {"shape", 0x801A1ED8u, nullptr, ours::draws::fast_shape, game::HOOK_TO[2]},
+    {"some bones", 0x80047048u, nullptr, nullptr, game::LOOP_TO[0], ours::fast_some_bones, {19, 16}}, {"all bones", 0x801A534Cu, nullptr, nullptr, game::LOOP_TO[1], ours::fast_all_bones, {20, 17, 29}}, {"shapes", 0x801A60C4u, nullptr, nullptr, game::LOOP_TO[2], ours::draws::fast_shapes, {22, 25}}, {"sorted shapes", 0x801A6358u, nullptr, nullptr, game::LOOP_TO[3], ours::draws::fast_sorted_shapes, {21, 22, 23}},
     {"cameras", 0x801AC838u, nullptr, ours::fast_cameras, game::HOOK_TO[3]}, {"lights", 0x801AC8ACu, nullptr, ours::fast_lights, game::HOOK_TO[4]}};
 static vector<uint8_t> K1, K2;       // the memory as it was
 struct Diff { u32 a; uint8_t was, now; };
 template <class F> static void differ(F f) { const vector<u32> pages = s_pages; for (u32 q : pages) { const int m = q >> 16; auto& A = m ? A2 : A1; auto& K = m ? K2 : K1; const u32 base = m ? 0x90000000u : 0x80000000u; if (size_t p = size_t(q & 0xFFFF) << 12; p < A.size()) { const size_t n = min<size_t>(4096, A.size() - p); if (memcmp(&A[p], &K[p], n)) for (size_t i = p; i < p + n; i++) if (A[i] != K[i]) f(base + u32(i), K[i], A[i]); } } }
-struct Trial { uint64_t gives = 0; const Ours* o = nullptr; vector<Diff> ours; vector<uint8_t> sent; vector<u32> ends; u32 back = 0, sp = 0, answer = 0; size_t chip = 0; long long at = 0; };
+struct Trial { u32 w[32]; uint64_t gives = 0; const Ours* o = nullptr; vector<Diff> ours; vector<uint8_t> sent; vector<u32> ends; u32 back = 0, sp = 0, answer = 0; size_t chip = 0; long long at = 0; };
 struct Score { long ran = 0, left = 0, wrong = 0; long long steps = 0; }; static map<string, Score> s_score;
 static vector<uint8_t> file(const char* n) { vector<uint8_t> b; if (FILE* f = fopen(n, "rb")) { fseek(f, 0, 2); b.resize(ftell(f)); fseek(f, 0, 0); if (fread(b.data(), 1, b.size(), f) != b.size()) b.clear(); fclose(f); } return b; }
 static const char* s_only = getenv("ONLY"); static bool s_test = getenv("TEST") != nullptr;
@@ -56,31 +57,32 @@ int main(int c, char** v) {
         Cpu& g = R.g; for (int i = 0; i < 32; i++) g.r[i] = 0; g.r[1] = 0x80004000u - 0x100; g.r[1] = 0x93FF0000u; g.r[2] = game::SDA2; g.r[13] = game::SDA; g.r[3] = a; g.r[4] = b; g.cr = 0; g.lr = 0x80000100u; const long long from = steps; static u32 trail[64]; Trial T; size_t n = 0; down(0); into(pc, 0x80000100u);
         while (pc != 0x80000100u) {
             if (++steps - from > 8000000) { why = "no end"; break; } trail[n++ & 63] = pc; if (up.size() > 1 && pc == up.back().back) down(up.size() - 1); fns[up.back().fn].own++;
-            if (T.o && pc == T.back && u32(g.r[1]) == T.sp) {
+            const auto same = [&] { for (int k : T.o->keeps) if (T.w[k] != u32(g.r[k])) return false; return true; };   // a loop comes by the same place at every turn
+            if (T.o && pc == T.back && u32(g.r[1]) == T.sp && same()) {
                 Score& k = s_score[T.o->name]; k.steps += steps - T.at; map<u32, uint8_t> mine; for (auto& d : T.ours) mine[d.a] = d.now; bool ok = true; int shown = 0; char t[160];
                 auto say = [&](u32 a, int want, int got) { if (!(a & 3) && !((want | got) & 127) && !((r32(a) | r32(a)) & 0x7FFFFFFFu)) return; /* a zero is a zero */ ok = false; if (k.wrong < 4 && shown++ < 12) { snprintf(t, 160, "  %s, call %ld: at %08X the game's %02X, ours %02X\n", T.o->name, k.ran, a, want, got); fputs(t, stdout); } };
-                differ([&](u32 a, uint8_t was, uint8_t now) { if (a - (T.sp - 0x3000) < (T.o->loop ? 0x30C0u : 0x3008u)) return; for (auto& e : T.ends) if (a >= e && a < ((e + 31) & ~31u)) return; /* the game copies whole lines */ auto e = mine.find(a); const int got = e == mine.end() ? was : e->second; if (e != mine.end()) mine.erase(e); if (got != now) say(a, now, got); });
-                for (auto& e : mine) if (e.first - (T.sp - 0x3000) >= (T.o->loop ? 0x30C0u : 0x3008u)) say(e.first, K1[0] * 0 + (e.first < 0x90000000u ? K1[e.first - 0x80000000u] : K2[e.first - 0x90000000u]), e.second);
+                differ([&](u32 a, uint8_t was, uint8_t now) { if (a - (T.sp - 0x3000) < (T.o->to ? 0x30C0u : 0x3008u)) return; for (auto& e : T.ends) if (a >= e && a < ((e + 31) & ~31u)) return; /* the game copies whole lines */ auto e = mine.find(a); const int got = e == mine.end() ? was : e->second; if (e != mine.end()) mine.erase(e); if (got != now) say(a, now, got); });
+                for (auto& e : mine) if (e.first - (T.sp - 0x3000) >= (T.o->to ? 0x30C0u : 0x3008u)) say(e.first, K1[0] * 0 + (e.first < 0x90000000u ? K1[e.first - 0x80000000u] : K2[e.first - 0x90000000u]), e.second);
                 const size_t n = s_chip - T.chip; if (n != T.sent.size() || memcmp(&CHIP[T.chip & (CHIP.size() - 1)], T.sent.data(), n)) { ok = false; printf("  %s, call %ld: %zu bytes to the chip, ours %zu, or others\n", T.o->name, k.ran, n, T.sent.size()); }
-                if (!T.o->loop && T.o->at != 0x8019EBACu && T.o->at != 0x801A3D68u && u32(T.gives) != u32(g.r[3])) { ok = false; if (k.wrong < 4) printf("  %s, call %ld: the game answers %08X, ours %08X\n", T.o->name, k.ran, u32(g.r[3]), u32(T.gives)); }
+                if (!T.o->to && T.o->at != 0x8019EBACu && T.o->at != 0x801A3D68u && u32(T.gives) != u32(g.r[3])) { ok = false; if (k.wrong < 4) printf("  %s, call %ld: the game answers %08X, ours %08X\n", T.o->name, k.ran, u32(g.r[3]), u32(T.gives)); }
                 if (!ok) k.wrong++; T.o = nullptr;
             }
             if (s_test && !T.o) for (auto& o : OURS) if (pc == o.at && (!s_only || !strcmp(s_only, o.name))) {
                 Score& k = s_score[o.name]; k.ran++; if (K1.empty()) { K1 = A1; K2 = A2; } else differ([&](u32 a, uint8_t, uint8_t now) { (a < 0x90000000u ? K1[a - 0x80000000u] : K2[a - 0x90000000u]) = now; }); for (u32 q : s_pages) s_seen[q] = 0; s_pages.clear();
-                s_sent.clear(); u32 x[8]; for (int i = 0; i < 8; i++) x[i] = u32(g.r[(o.loop ? 25 : 3) + i]); if (o.loop) x[7] = u32(g.r[1]);
-                const uint64_t r = o.loop ? o.loop(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]) : o.whole(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], u32(g.r[1]));
-                if (o.loop ? r == 0 : r == ~0ull) { k.left++; differ([&](u32 a, uint8_t, uint8_t) { printf("  %s wrote at %08X and left it\n", o.name, a); k.wrong++; }); break; }
+                s_sent.clear(); u32 x[8]; u32 w[32]; for (int i = 0; i < 32; i++) w[i] = u32(g.r[i]); for (int i = 0; i < 8; i++) x[i] = u32(g.r[(o.loop ? 25 : 3) + i]); if (o.loop) x[7] = u32(g.r[1]);
+                const uint64_t r = o.turns ? o.turns(w + 14, u32(g.r[1])) : o.loop ? o.loop(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]) : o.whole(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], u32(g.r[1]));
+                if (o.to ? r == 0 : r == ~0ull) { k.left++; differ([&](u32 a, uint8_t, uint8_t) { printf("  %s wrote at %08X and left it\n", o.name, a); k.wrong++; }); break; }
                 T.ends.clear(); if (o.at == 0x801A3D68u) { T.ends = {x[0] + 48 * x[4]}; if (x[1]) T.ends.push_back(x[1] + 36 * x[4]); if (x[7]) T.ends.push_back(x[7] + 48 * x[4]); }
                 T.ours.clear(); differ([&](u32 a, uint8_t was, uint8_t now) { T.ours.push_back({a, was, now}); }); for (auto& d : T.ours) *spot(d.a) = d.was;
                 static const bool fault = getenv("FAULT") != nullptr; if (fault && k.ran % 50 == 7 && !T.ours.empty()) T.ours.back().now ^= 1;   // is a wrong byte found?
-                T.sent = s_sent; T.chip = s_chip; T.o = &o; T.back = o.loop ? o.to[r - 1] : u32(g.lr); T.sp = u32(g.r[1]); T.at = steps; T.gives = r; break;
+                T.sent = s_sent; T.chip = s_chip; T.o = &o; T.back = o.to ? o.to[r - 1] : u32(g.lr); T.sp = u32(g.r[1]); T.at = steps; T.gives = r; memcpy(T.w, w, sizeof w); break;
             }
             static const bool s_own = getenv("OWN") != nullptr; bool done = false;                  // ours does it, and the game goes on
             if (s_own) for (auto& o : OURS) if (pc == o.at) {
-                s_sent.clear(); u32 x[8]; for (int i = 0; i < 8; i++) x[i] = u32(g.r[(o.loop ? 25 : 3) + i]); if (o.loop) x[7] = u32(g.r[1]);
-                const uint64_t r = o.loop ? o.loop(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]) : o.whole(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], u32(g.r[1]));
-                Score& k = s_score[o.name]; k.ran++; if (o.loop ? r == 0 : r == ~0ull) { k.left++; break; }
-                for (uint8_t b : s_sent) CHIP[s_chip++ & (CHIP.size() - 1)] = b; if (!o.loop) g.r[3] = r; pc = o.loop ? o.to[r - 1] : u32(g.lr); done = true; break;
+                s_sent.clear(); u32 x[8]; u32 w[32]; for (int i = 0; i < 32; i++) w[i] = u32(g.r[i]); for (int i = 0; i < 8; i++) x[i] = u32(g.r[(o.loop ? 25 : 3) + i]); if (o.loop) x[7] = u32(g.r[1]);
+                const uint64_t r = o.turns ? o.turns(w + 14, u32(g.r[1])) : o.loop ? o.loop(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]) : o.whole(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], u32(g.r[1]));
+                Score& k = s_score[o.name]; k.ran++; if (o.to ? r == 0 : r == ~0ull) { k.left++; break; }
+                for (uint8_t b : s_sent) CHIP[s_chip++ & (CHIP.size() - 1)] = b; if (!o.to) g.r[3] = r; if (o.turns) for (int i = 14; i < 32; i++) g.r[i] = w[i]; pc = o.to ? o.to[r - 1] : u32(g.lr); done = true; break;
             }
             if (done) continue;
             if (pc == 0x801D7974u || pc == 0x801D7950u) { const u32 to = u32(g.r[3]), at = u32(g.r[4]), k = (u32(g.r[5]) & 127 ? u32(g.r[5]) & 127 : 128) * 32; for (u32 i = 0; i < k; i++) *spot((to & ~31u) + i) = *spot((at & ~31u) + i); pc = u32(g.lr); continue; }

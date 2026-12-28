@@ -232,3 +232,48 @@ uint32_t fast_material(uint32_t matAt, uint32_t shapeAt, uint32_t view, uint32_t
     if (extra) { part(f); const uint32_t so = taken(); if (r8(S + 3)) list(f, extra, 64, so); }
     f.end(); const uint32_t way = fast_colours(matAt, shapeAt, view, normal, flags, other, call, stack); return way ? way : 5;
 }
+
+// ---- a model's shapes one after another: the loops around the three pieces above (game::LOOPS, fast_big.cpp says how these go)
+namespace {
+// Whether the three do all of it for this shape. m: its material, 0 when that is the one before's
+bool all_ours(uint32_t m, uint32_t material, uint32_t s, uint32_t other) {
+    const uint32_t gx = r32(GX); if (r32(gx + 1532) & ~1u || r32(other + 44) | r32(other + 48) | r32(other + 52)) return false;
+    if (r8(material + 32) | r8(material + 33) | r8(material + 34)) return false;                 // it is asked where a light stands
+    if (!m) { if (r32(s + 52) & 2) return true; if (!(r32(s + 8) >> 31)) for (uint32_t i = 0; i < 8; i++) if (r32(S + 528 + 4 * i) == 1) return false; return true; }
+    if (r32(gx + 1304) != REGION_OF_TEXTURE || r32(gx + 1308) != REGION_OF_PALETTE) return false;
+    const int32_t light = int8_t(r8(own(other, 36, m + 28) + 1)); if (light >= 0 && int32_t(r32(S + 4180 + 16)) != light) return false;
+    const uint32_t p = own(other, 40, m + 420), has = r32(p);
+    for (uint32_t i = 0; i < 8; i++) if (has >> 4 * i & 1) { const uint32_t e = p + 52 * i; if (r8(e + 170) || (has >> 4 * i & 15) != 15 || !(r8(e + 171) & 1)) return false; }
+    return true;
+}
+inline uint32_t named(uint32_t model, uint32_t list_, uint32_t i) { const uint32_t d = r32(model + list_); if (!d) return 0; const uint32_t e = r32(model + d + 16 * (i + 1) + 20); return e ? model + d + e : 0; }
+struct Shapes { uint32_t model, info, flags, sp; bool each; };
+// Where the material's copies lie that this model has of its own, and the shape. False: the game has to do it
+bool one_shape(const Shapes& a, uint32_t material, uint32_t s, uint32_t& before) {
+    static const uint8_t from[11] = {8, 12, 24, 48, 32, 36, 40, 20, 44, 28, 16}; static const uint16_t size[11] = {260, 100, 8, 512, 32, 128, 64, 40, 160, 12, 584};   // in the order of what they become
+    const uint32_t other = a.sp + 32, i = r32(material + 12), m = a.each || material != before ? (a.each ? 0 : material) : 0;
+    for (int k = 0; k < 11; k++) { const uint32_t at_ = r32(a.info + from[k]); w32(other + 4 * k, at_ ? at_ + size[k] * i : 0); }
+    const bool none = r32(a.info) & 1; w32(other + 44, none ? 0 : r32(a.info + 52)); w32(other + 48, none ? 0 : r32(a.info + 56)); w32(other + 52, none ? 0 : r32(a.info + 60));
+    if (!all_ours(m, material, s, other)) return false;
+    w32(a.sp + 24, m); w32(a.sp + 20, s); if (fast_material(a.sp + 24, a.sp + 20, 0, 0, a.flags, other, 0, a.sp - 352) != 4) return false;
+    before = material; return true;
+}
+}
+#define R(n) r[(n) - 14]
+// In the order the model has them in (801A5F1C)
+uint32_t fast_shapes(uint32_t* r, uint32_t sp) {
+    const Shapes a = {r32(R(21)), R(23), R(24), sp, bool(R(30))}; const uint32_t shown = r32(a.info + 4); const auto half = [](uint32_t p) { return r8(p) << 8 | r8(p + 1); };
+    for (uint32_t c = R(22);; c += 8) {
+        R(22) = c; if (r8(c) == 1) return 2;
+        const uint32_t n = named(a.model, 20, half(c + 5)); if (!n) return 1;
+        if (!(shown ? r8(shown + r32(n + 12)) : r32(n + 20) >> 8 & 1)) continue;
+        const uint32_t m = named(a.model, 40, half(c + 1)), s = named(a.model, 48, half(c + 3)); if (!m || !s || !one_shape(a, m, s, R(25))) return 1;
+    }
+}
+// Those sorted by how far away they are (801A6208)
+uint32_t fast_sorted_shapes(uint32_t* r, uint32_t sp) {
+    const Shapes a = {r32(R(17)), R(19), R(20), sp, bool(R(28))};
+    for (; R(21) < R(18); R(21)++, R(23) += 12) { const uint32_t m = named(a.model, 40, r16(R(23) + 8)), s = named(a.model, 48, r16(R(23) + 10)); if (!m || !s || !one_shape(a, m, s, R(22))) return 1; }
+    return 2;
+}
+#undef R

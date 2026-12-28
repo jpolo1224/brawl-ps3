@@ -185,7 +185,73 @@ FUNC ps3_big_entry
     ld r10, 0xB8(r1)
     ld r1, 0x70(r1)
     blr
+// The head of a loop that we may do turns of (game::LOOPS, fast_big.cpp): r2 = eight times which. Ours gets the game's r14 to
+// r31, may change them, and its stack; it says in r3 where the game's code goes on.
+#define LOOPER 0xD0
+FUNC ps3_loop_entry
+    lwz r12, HOST_SP(r13)
+    mr r11, r1
+    mflr r0
+    addi r1, r12, -LOOPER
+    std r11, 0x70(r1)
+    std r0, 0x78(r1)
+    std r11, 0(r1)
+    stw 14, 0x80(r1)
+    stw 15, 0x84(r1)
+    stw 16, 0x88(r1)
+    stw 17, 0x8c(r1)
+    stw 18, 0x90(r1)
+    stw 19, 0x94(r1)
+    stw 20, 0x98(r1)
+    stw 21, 0x9c(r1)
+    stw 22, 0xa0(r1)
+    stw 23, 0xa4(r1)
+    stw 24, 0xa8(r1)
+    stw 25, 0xac(r1)
+    stw 26, 0xb0(r1)
+    stw 27, 0xb4(r1)
+    stw 28, 0xb8(r1)
+    stw 29, 0xbc(r1)
+    stw 30, 0xc0(r1)
+    stw 31, 0xc4(r1)
+    addi r3, r1, 0x80
+    clrldi r4, r11, 32
+    mr r11, r2
+    lwz r2, HOST_TOC(r13)
+    lwz r13, HOST_TLS(r13)
+    ld r12, .Lloops@toc(r2)
+    ldx r12, r12, r11
+    ld r12, 0(r12)
+    mtctr r12
+    bctrl
+    nop
+    lwz 14, 0x80(r1)
+    lwz 15, 0x84(r1)
+    lwz 16, 0x88(r1)
+    lwz 17, 0x8c(r1)
+    lwz 18, 0x90(r1)
+    lwz 19, 0x94(r1)
+    lwz 20, 0x98(r1)
+    lwz 21, 0x9c(r1)
+    lwz 22, 0xa0(r1)
+    lwz 23, 0xa4(r1)
+    lwz 24, 0xa8(r1)
+    lwz 25, 0xac(r1)
+    lwz 26, 0xb0(r1)
+    lwz 27, 0xb4(r1)
+    lwz 28, 0xb8(r1)
+    lwz 29, 0xbc(r1)
+    lwz 30, 0xc0(r1)
+    lwz 31, 0xc4(r1)
+    ld r0, 0x78(r1)
+    lis r13, 0x805A
+    addi r13, r13, -0x2100
+    clrldi r13, r13, 32
+    ld r1, 0x70(r1)
+    mtlr r0
+    blr
     .section ".toc","aw"
+.Lloops: .tc ps3_loops[TC],ps3_loops
 .Lbig: .tc ps3_big[TC],ps3_big
 .Lhooks: .tc ps3_hooks[TC],ps3_hooks
 .Lfast: .tc ps3_fast[TC],ps3_fast
