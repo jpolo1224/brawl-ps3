@@ -53,6 +53,19 @@ bool Lift::load(const string& disc) {
     }
     // LIFT_POKES (codes.cpp) and LIFT_CODES=<.gct>[@address-end][;another]: a mod's patches; where its lists lie is said in its gc.txt
     if (const char* p = getenv("LIFT_POKES")) if (!pokes(p)) { fprintf(stderr, "LIFT_POKES is not understood\n"); return false; }
+    // LIFT_INJECTS=<folder>: lists that the mod itself reads in when a match starts. What they say to data the game does; what they
+    // say to code is put in here, where it holds from the start (nothing but matches uses it)
+    if (const char* folder = getenv("LIFT_INJECTS")) {
+        int files = 0, changes = 0; auto isCode = [&](u32 a) { for (int k = 0; k < im.codes; k++) if (a >= im.code[k].from && a < im.code[k].to) return true; return false; };
+        for (auto& e : std::filesystem::directory_iterator(folder)) if (e.path().extension() == ".gct") {
+            const auto d = rd(e.path().string()); files++;
+            for (size_t p = 8; p + 8 <= d.size();) {
+                const u32 w = game::be32(&d[p]), v = game::be32(&d[p + 4]), at = game::MEM1 | (w & 0x01FFFFFF), kind = w >> 25; p += 8; if (w >> 28 == 0xF) break;
+                u32 size = 4; const uint8_t* from = &d[p - 4]; if (kind == 3) { if (v > d.size() - p) return false; size = v; from = &d[p]; p += (v + 7) & ~7u; } else if (kind >= 0x60 && kind <= 0x63) { fprintf(stderr, "a hook in %s\n", e.path().c_str()); return false; } else if (kind != 2) continue;
+                for (u32 k = 0; k + 4 <= size; k += 4) if (isCode(at + k) && memcmp(&mem[at + k - game::MEM1], from + k, 4)) { memcpy(&mem[at + k - game::MEM1], from + k, 4); changes++; }
+            } }
+        printf("injects: %d lists, %d changes of code put in\n", files, changes); if (!files) return false;
+    }
     if (const char* name = getenv("LIFT_CODES")) {
         vector<CodeList> lists; string all = name;
         for (size_t p = 0; p < all.size();) { size_t e = all.find(';', p); if (e == string::npos) e = all.size(); string f = all.substr(p, e - p); p = e + 1;
