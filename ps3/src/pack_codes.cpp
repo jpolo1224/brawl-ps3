@@ -7,11 +7,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 extern "C" void dirty_mark(uint32_t, uint32_t);
-void pack_card_start(); FILE* pack_card_file(const char* name);
+void pack_card_start(); FILE* pack_card_file(const char* name); bool pack_net_load();
 namespace {
 constexpr uint32_t START = 0x8000192Cu, NEXT = 0x80001930u, REGISTERS = 0x80001808u, BLOCKS = REGISTERS + 0x40u;
 constexpr uint32_t LISTS = 0x80550000u, LISTS_END = 0x80580000u, LIST = 0x80566528u, SECOND = 0x80550010u, HEAD = 0x00D0C0DEu;
@@ -187,8 +188,9 @@ bool give(CpuContext& c, State& s) {
     if (runs) { const uint32_t w = at(s.pc - 8), v = at(s.pc - 4); c.gpr[3] = w & 0x01FFFFFFu; c.gpr[4] = v * 8; c.gpr[6] = s.ba; c.gpr[7] = REGISTERS; c.gpr[8] = s.off; c.gpr[9] = s.pc; c.gpr[11] = s.po; c.gpr[10] = 6; c.gpr[12] = s.ba & 0xFE000000u; c.gpr[15] = s.pc; c.gpr[16] = s.po; c.gpr[26] = v; c.gpr[31] = 0x80000000u; }
     return false;
 }
-bool load(const char* name, uint32_t to, uint32_t room) {
-    FILE* f = pack_card_file(name); if (!f) return false;
+bool s_net;
+bool load(const char* name, uint32_t to, uint32_t room, const char* net) {
+    FILE* f = s_net ? fopen((std::string(PS3_USRDIR "/net/list-") + net).c_str(), "rb") : pack_card_file(name); if (!f) return false;
     const size_t n = fread(ram(to), 1, room, f); fclose(f); ps3_log("[codes] %s: %u bytes at %08x\n", name, unsigned(n), unsigned(to)); return n > 16 && at(to) == HEAD;
 }
 }
@@ -203,8 +205,9 @@ void pack_start() {
     const uint32_t* t = ps3_tables_rest(); const uint32_t n = *t++;
     for (uint32_t k = 0; k < n; k++, t += 2) s_laid.push_back({t[0], t[1], {}});
     s_codes = *t++; s_code = reinterpret_cast<const game::Range*>(t);
-    if (!load("/rsbe01.gct", LIST, LISTS_END - LIST)) ps3_quit("the pack's files are not there");
-    if (!load("/boost.gct", SECOND, LIST - SECOND)) ps3_log("[codes] no second list\n");
+    s_net = pack_net_load();  // the lists for playing over the network are nearly the same, and this program is made for one of the two
+    if (!load("/rsbe01.gct", LIST, LISTS_END - LIST, "one")) ps3_quit("the pack's files are not there");
+    if (!load("/boost.gct", SECOND, LIST - SECOND, "two")) ps3_log("[codes] no second list\n");
     State s; s_install = true;
     begin(s, true); while (walk(s)) s.pc += at(s.pc - 4) * 8;
     s = {SECOND + 8, 0x80000000u, 0x80000000u, 0}; while (walk(s)) s.pc += at(s.pc - 4) * 8;

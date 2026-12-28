@@ -45,6 +45,7 @@ void ps3_fill_places(uint32_t from, uint32_t to);
 bool ps3_is_place(uint32_t a);
 void pack_code_came() __attribute__((weak));  // a module's code has been read
 const uint32_t* ps3_tables_rest();             // what the converter says of a pack's lists (pack_codes.cpp)
+void pack_net_start() __attribute__((weak));   // and right before that
 void pack_start() __attribute__((weak));       // only in a program that is made for a pack: before the game is entered
 void pack_was_read(uint32_t to, uint32_t n);   // a file has just been read there
 void ps3_drain_fifo();

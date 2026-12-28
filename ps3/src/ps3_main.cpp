@@ -72,6 +72,7 @@ void* run(void*) {
     kernel_start(); hw_start(); ios_start();
     pthread_t w; pthread_create(&w, nullptr, watch, nullptr);
     static CpuContext cpu; cpu.gpr[1] = 0x817C0000u;
+    if (pack_net_start) pack_net_start();
     ps3_log("[ps3] entering the game\n");
     ps3_call_game(game::ENTRY, &cpu);
     ps3_log("[ps3] the game returned\n");

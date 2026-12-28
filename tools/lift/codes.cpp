@@ -206,28 +206,44 @@ bool Lift::codes(const vector<CodeList>& lists) {
 // plugin is told where the old way goes on. off: a function of the core that has nothing left to do; given: the one that tells.
 // word <module> <place> <value>: an instruction the plug-in puts there when it starts.
 bool Lift::plugins(const string& text) {
-    constexpr u32 AT = 0x80002000u, END = 0x80002C00u; u32 to = AT; vector<std::pair<u32, u32>> kept; u32 tells = 0; int n = 0;  // where a Wii has the rest of the list's program
+    u32 AT = 0x80002000u, END = 0x80002C00u; u32 to = AT; vector<std::pair<u32, u32>> kept, told; u32 starts = 0; u32 tells = 0; int n = 0;  // where a Wii has the rest of the list's program
     auto word = [&](u32 a) -> u32 { return game::be32(&mem[a - game::MEM1]); }; auto set = [&](u32 a, u32 v) { game::put32(&mem[a - game::MEM1], v); }; auto add = [&](u32 v) { set(to, v); to += 4; };
+    auto finish = [&] { if (im.codes == int(sizeof im.code / sizeof *im.code)) return false; im.code[im.codes++] = {AT, to}; laid.push_back({AT, to}); entries.insert(AT); printf("%d places where plugins come in, %u bytes at %08X\n", n, to - AT, AT); return true; };
     auto b = [](u32 from, u32 a, u32 link = 0) { return 0x48000000u | ((a - from) & 0x03FFFFFCu) | link; };
     auto place = [&](unsigned id, u32 off) -> u32 { if (!id) return off; for (auto& m : modules) if (m.id == id) for (u32 k = 1; k < m.sections; k++) if (m.at[k] & 1) return (m.at[k] & ~1u) + off; return 0; };
     std::istringstream in(text); string line, kind;
     while (std::getline(in, line)) {
-        std::istringstream l(line); unsigned id, by; u32 off, f; if (!(l >> kind >> std::dec >> id >> std::hex >> off)) continue; const u32 a = place(id, off); if (!a || to + 0x100 > END) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
+        std::istringstream l(line); unsigned id, by; u32 off, f; if (!(l >> kind >> std::dec >> id >> std::hex >> off)) continue;
+        // "room": from here on the pieces lie elsewhere; its first word leads to what "start" makes: it runs a plug-in's first function with
+        // a loader that does nothing, as the hooks are in already, then tells the plug-in where the functions are that it keeps
+        if (kind == "room") { if (!finish()) return false; AT = to = off; END = off + 0x2000; starts = to; to += 4; continue; }
+        const u32 a = place(id, off); if (!a || to + 0x100 > END) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
         if (kind == "off") { set(a, 0x4E800020u); continue; } if (kind == "given") { tells = a; continue; }
+        if (kind == "start") {
+            if (!starts || (word(a) >> 26 != 37 && word(a) != 0x7C0802A6u)) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
+            const u32 nothing = to; add(0x38600000u); add(0x4E800020u); entries.insert(nothing); entries.insert(a); entries.insert(starts); set(starts, b(starts, to));
+            const u32 table = END; auto hi = [](u32 v) { return (v + 0x8000) >> 16; };  // the loader's table lies behind the room
+            for (u32 v : {0x7C0802A6u, 0x9421FFF0u, 0x90010014u, 0x3C600000u | hi(table), 0x38630000u | (table & 0xFFFF), 0x38830010u, 0x90830000u, 0x3CA00000u | hi(nothing), 0x38A50000u | (nothing & 0xFFFF)}) add(v);
+            for (int k = 0; k < 16; k++) add(0x90A40000u | 4 * k);
+            add(b(to, a, 1));
+            for (auto& k : told) for (u32 v : {0x3C600000u | hi(k.first), 0x3C800000u | hi(k.second), 0x38840000u | (k.second & 0xFFFF), 0x90830000u | (k.first & 0xFFFF)}) add(v);
+            for (u32 v : {0x80010014u, 0x7C0803A6u, 0x38210010u, 0x4E800020u}) add(v);
+            continue;
+        }
         if (kind == "word") { u32 v; if (!(l >> std::hex >> v)) return false; set(a, v); continue; }
         if (!(l >> std::dec >> by >> std::hex >> f) || !(f = place(by, f))) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
         const u32 was = word(a); entries.insert(f); n++;
         if (was >> 26 == 18 || was >> 26 == 16) { if (kind != "instead") { fprintf(stderr, "plugins: a jump at %08x\n", a); return false; } }
         if (kind == "instead") { set(a, b(a, f)); continue; }
-        if (kind == "keep") { kept.push_back({f, to}); entries.insert(to); add(was); add(b(to, a + 4)); set(a, b(a, f)); continue; }
+        if (kind == "keep") { u32 where; if (l >> std::hex >> where) told.push_back({place(by, where), to}); else kept.push_back({f, to}); entries.insert(to); add(was); add(b(to, a + 4)); set(a, b(a, f)); continue; }
         set(a, b(a, to)); add(was);
         const u32 hi = (f + 0x8000) >> 16;
         for (u32 v : {0x9421FF70u, 0x90010008u, 0xBC61000Cu, 0x7C0802A6u, 0x90010094u, 0x7D800026u, 0x91810084u, 0x3D800000u | hi, 0x818C0000u | (f & 0xFFFF), 0x2C0C0000u, 0x41820010u, 0x81810030u}) add(v);  // nothing there yet: the plugin has not been read
         add(b(to, f, 1)); add(0x60000000u);
+        if (unsigned more; l >> std::dec >> more >> std::hex >> f) { if (!(f = place(more, f))) return false; entries.insert(f); add(0x7FC3F378u); add(b(to, f, 1)); }  // another one there, which gets the game's r30
         for (u32 v : {0x81810084u, 0x7D8FF120u, 0x80010094u, 0x7C0803A6u, 0x80010008u, 0xB861000Cu, 0x38210090u}) add(v);
         add(b(to, a + 4));
     }
     if (tells) { set(tells, b(tells, to)); add(0x2C050000u); add(0x4D820020u); for (auto& k : kept) { add(0x3CE00000u | k.first >> 16); add(0x60E70000u | (k.first & 0xFFFF)); add(0x7C072040u); add(0x40820010u); add(0x3C000000u | k.second >> 16); add(0x60000000u | (k.second & 0xFFFF)); add(0x90050000u); } add(0x4E800020u); }
-    if (im.codes == int(sizeof im.code / sizeof *im.code)) return false;
-    im.code[im.codes++] = {AT, to}; laid.push_back({AT, to}); entries.insert(AT); printf("%d places where plugins come in, %u bytes at %08X\n", n, to - AT, AT); return true;
+    return finish();
 }
