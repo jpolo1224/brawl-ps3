@@ -1,7 +1,7 @@
 #!/bin/bash
 # link.sh <folder with the objects and the toolkit from the build> [disc]: the program with the game's
 # code from your own disc. Stays on this computer.
-set -e
+set -e -o pipefail
 R=$(cd "$(dirname "$0")/.." && pwd); I=$1; DISC=${2:-$R/disc/$(ls "$R/disc" | head -1)}; B=$R/tools-local/ppu/bin/powerpc64-ps3-elf; O=$R/out/link; L=$O/toolkit/lib
 rm -rf "$O"; mkdir -p "$O/o" "$O/toolkit"
 for a in "$I"/objs-*/objs.tgz; do tar xzf "$a" -C "$O/o"; done

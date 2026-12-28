@@ -379,6 +379,7 @@ void Lift::run() {
     std::vector<char> ran;
     if (const char* list = getenv("LIFT_TRACE")) { ran.assign(0x70000, 0); std::istringstream names(list); std::string one; while (names >> one) if (FILE* f = fopen(one.c_str(), "rb")) { uint8_t b[4]; if (fread(b, 1, 4, f) == 4) for (size_t n = 0; n < ran.size() && fread(b, 1, 4, f) == 4; n++) if (b[0] | b[1] | b[2] | b[3]) ran[n] = 1; fclose(f); } }
     const bool tracing = !ran.empty(), counting = tracing || getenv("LIFT_COUNT") != nullptr;
+    const bool lean = counting && !strcmp(getenv("LIFT_COUNT") ? getenv("LIFT_COUNT") : "", "blocks");  // only how often each block runs: a pack's program with all of it is too large for its jumps
     int half[32]; u32 dirty = 0, busy = 0; fill(half, half + 32, -1);
     bool r2fifo = false, fifo_now = false; int fifo_at = 0;  // r2 holds the place in the graphics fifo, this much behind
 
@@ -920,6 +921,7 @@ void Lift::run() {
     auto touches = [](unsigned x) { for (unsigned y : {23u, 55u, 87u, 119u, 279u, 311u, 343u, 375u, 534u, 535u, 567u, 599u, 631u, 790u, 20u, 533u, 597u, 151u, 183u, 215u, 247u, 407u, 439u, 662u, 663u, 695u, 727u, 759u, 983u, 918u, 150u, 1014u}) if (x == y) return true; return false; };
     static const char* const kinds[] = {"", "graphics fifo", "graphics fifo floats", "pair calculated", "pair loaded or stored", "second half filled", "jump looked up", "whole float kept", "our function", "address cleared", "address of two registers", "carry", "estimate"};
     auto add = [&](int slot, int n) { const int o = ctx::BASE + 0x600 + 4 * slot; buf.push_back({Df(32, 2, 13, o), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 13, o), 0, 0}); };
+    auto counted = [&](u32 a) { if (a < 0x81800000u) return true; const game::Module* in = nullptr; for (auto& m : modules) if (m.image <= a && (!in || m.image > in->image)) in = &m; return in && (!strncmp(in->name, "ft_", 3) || !strncmp(in->name, "st_", 3)); };
     emit = true; State s = none;
     for (int k = 0; k < N; k++) {
         if (ins[k].leader) { s = seen[k] ? st0[k] : none; for (auto& e : source) e.b = -1; }
@@ -952,9 +954,9 @@ void Lift::run() {
                     if (!two) put(Df(14, 3, i.a, d), 0); else if (i.a) put(31u << 26 | 3u << 21 | i.a << 16 | i.b << 11 | 266u << 1, 0); else put(31u << 26 | i.b << 21 | 3u << 16 | i.b << 11 | 444u << 1, 0);
                 }
             }
-            if (ins[k].leader && !tracing) {
+            if (ins[k].leader && !tracing && (!lean || counted(ins[k].at))) {
                 int n = 1; while (k + n < N && !ins[k + n].leader && n < 4000) n++;
-                add(0, n);
+                if (!lean || ins[k].at < 0x81800000u) add(0, n);
                 // and where: one number for every 64 bytes of the game's code (ps3/src/runtime.cpp writes them to a file)
                 {   // the program's own code first, the modules' from 512 KB on
                     const u32 a0 = ins[k].at, to = game::IMAGE_END + (a0 < 0x81800000u ? ((a0 - 0x80004000u) >> 6) * 4 : 0xC0000u + ((a0 - 0x81800000u) >> 6) * 4); const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
@@ -962,7 +964,7 @@ void Lift::run() {
                     buf.push_back({Df(32, 2, 3, lo), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 3, lo), 0, 0}); buf.push_back({Df(58, 3, 13, keep), 0, 0});
                 }
             }
-            for (int q = 1; !tracing && q < int(sizeof kinds / sizeof *kinds); q++) { auto a = count.find(kinds[q]); auto b = before.find(kinds[q]); int n = (a == count.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second); if (n > 0) add(q, n); }
+            for (int q = 1; !tracing && !lean && q < int(sizeof kinds / sizeof *kinds); q++) { auto a = count.find(kinds[q]); auto b = before.find(kinds[q]); int n = (a == count.end() ? 0 : a->second) - (b == before.end() ? 0 : b->second); if (n > 0) add(q, n); }
             // behind the jump into ours, which comes back to right behind itself (game_image.h: WAIT_SKIP)
             if (tracing) {      // what is asked for ahead of time is written down as well, with the two highest bits turned round
                 std::vector<Op> with; auto o = [&](u32 w) { with.push_back({w, 0, 0}); }; const int keep = ctx::BASE + 0x640, next = ctx::BASE + 0x650, keep2 = ctx::BASE + 0x658;
@@ -1068,7 +1070,7 @@ void Lift::run() {
             if (P.hot && far[n.first + q]) { if (int(stubAt[n.first + q]) - here > 32764) { far[n.first + q] = 0; n.wide = more = true; } continue; }
             const int d = int(ins[at(o.to)].host) - here; if (d > 32764 || d < -32768) { more = true; if (P.hot && !n.wide) far[n.first + q] = 1; else n.wide = true; } } }
         auto reach = [&](u32 here, int t) { if (!near(here, ins[t].host) && relay.emplace(t, 0).second) more = true; };
-        for (auto& P : pieces) { for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; for (int q = 0; q < n.n; q++) { const Op& o = ops[n.first + q]; if (o.kind == 1 || (o.kind == 2 && n.wide)) reach(n.host + 4 * q, at(o.to)); } }
+        for (auto& P : pieces) { for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; for (int q = 0; q < n.n; q++) { const Op& o = ops[n.first + q]; if (o.kind == 1 || (o.kind == 2 && n.wide)) reach(n.host + 4 * q, at(o.to)); else if (o.kind == 2 && P.hot && far[n.first + q]) reach(u32(stubAt[n.first + q]), at(o.to)); } }
             if (P.link >= 0) reach(ins[P.to - 1].host, P.link); }
     }
     if (!relay.empty()) count["jumps in the middle for what is too far"] = int(relay.size());
@@ -1092,5 +1094,5 @@ void Lift::run() {
         for (int t : pool[r]) put(0x48000000u | jump(u32(out.size()) * 4, t), P.to - 1);
         if (P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot)) count["bytes in the row of what runs"] = int(out.size()) * 4;
     }
-    for (const char* e : {"a jump that does not get there", "a jump in the middle does not get there"}) if (count.count(e)) { fprintf(stderr, "%s\n", e); exit(1); }
+    for (const char* e : {"a jump that does not get there", "a jump in the middle does not get there"}) if (count.count(e)) { fprintf(stderr, "%s (%d times, %.1f MB)\n", e, count[e], out.size() * 4 / 1e6); exit(1); }
 }

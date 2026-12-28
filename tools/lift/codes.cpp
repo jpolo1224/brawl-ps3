@@ -172,8 +172,16 @@ bool Lift::codes(const vector<CodeList>& lists) {
     vector<game::Range> every = all; for (int k = 0; k < im.codes; k++) every.push_back({im.code[k].from, im.code[k].to});
     for (auto& r : every) for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a); if (w >> 26 != 24) continue; const u32 s = w >> 21 & 31;
         for (u32 q = a - 4; q >= r.from && q + 64 > a; q -= 4) { const u32 p = word(q); if (p >> 26 == 15 && (p >> 21 & 31) == s && !(p >> 16 & 31)) { const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && code(v)) entries.insert(v); break; } } }
+    // text in a gap of the game's code, which the lists' code names by its address
+    auto text = [&](u32 a) { u32 n = 0; for (; n < 64; n++) { const uint8_t c = mem[a + n - game::MEM1]; if (!c) break; if (c < 32 || c > 126) return false; } return n >= 3 && n < 64; };
+    for (auto& r : all) for (u32 a = r.from + 4; a < r.to; a += 4) { const u32 w = word(a), p = word(a - 4); if (w >> 26 != 24 || p >> 26 != 15 || p >> 16 & 31 || (p >> 21 & 31) != (w >> 21 & 31)) continue;
+        const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && v < 0x81800000u && code(v) && text(v)) numbers.insert(v); }
     // words among the game's code that the lists' code loads or stores at an address known here
-    for (auto& r : all) { std::map<u32, u32> reg; for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w))); auto of = reg.find(s);
+    // (what a register holds goes along with a jump further down: the other way there may have used it up)
+    for (auto& r : all) { std::map<u32, u32> reg; std::map<u32, std::map<u32, u32>> along; for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w)));
+        if (auto j = along.find(a); j != along.end()) { if (a > r.from && word(a - 4) >> 26 == 18 && !(word(a - 4) & 1)) reg = j->second; else reg.insert(j->second.begin(), j->second.end()); along.erase(j); }
+        if ((op == 16 || op == 18) && !(w & 3)) { const u32 t = a + (op == 16 ? low & ~3u : u32(int32_t(w << 6) >> 6 & ~3)); if (t > a && t < a + 512 && t < r.to) along[t].insert(reg.begin(), reg.end()); }
+        auto of = reg.find(s);
         if (op == 15 && !s) { reg[d] = w << 16; continue; }
         if (op == 14 && s && of != reg.end()) { reg[d] = of->second + low; continue; }
         if (op == 24) { auto o = reg.find(d); if (o != reg.end()) reg[s] = o->second | (w & 0xFFFF); else reg.erase(s); continue; }

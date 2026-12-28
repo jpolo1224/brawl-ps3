@@ -114,7 +114,7 @@ inline uint32_t onward(uint32_t i, uint32_t size) { return ++i < size ? i : 0; }
 // The echo of the game's sound: 96 values for each of three sides, through three combs and three all-pass filters, then a
 // little of the two others into each. The same sums in the same order, but the three sides next to each other, because a
 // float is only there ten steps after its sum began.
-uint32_t fast_echo(uint32_t sides, uint32_t e) {
+static uint32_t echo_single(uint32_t sides, uint32_t e) {
     constexpr int N = 96;
     if (const uint32_t skip = at(e + 268)) { at(e + 268) = skip & ~2u; return 0; }
     static Fl in[3][N] __attribute__((aligned(16))), out[3][N] __attribute__((aligned(16)));
@@ -178,6 +178,84 @@ uint32_t fast_echo(uint32_t sides, uint32_t e) {
     }
     for (int c = 0; c < 3; c++) for (int i = 0; i < N; i += 4) store((VF)vec_cts(vec_ld(0, reinterpret_cast<const float*>(all[c] + i)), 0), side[c] + 4 * i);
     if (other) for (int c = 0; c < 3; c++) { const uint32_t to = at(other + 4 * c); for (int i = 0; i < N; i += 4) store((VF)vec_cts(vec_ld(0, reinterpret_cast<const float*>(rest[c] + i)), 0), to + 4 * i); }
+    return 0;
+}
+// The same with four values at a time. Every line is longer than what is worked on at once, so that no value read was written
+// just before: "at once" is as many as the shortest line has, up to all 96. Only the filter behind the second all-pass needs
+// its last value: there the three sides go together.
+namespace {
+inline VF floats(const Fl* p) { const float* q = reinterpret_cast<const float*>(p); return (VF)vec_or(vec_lvlx(0, q), vec_lvrx(16, q)); }
+inline void floats(VF v, Fl* p) { float* q = reinterpret_cast<float*>(p); vec_stvlx(v, 0, q); vec_stvrx(v, 16, q); }
+inline VF all(float x) { static Fl one[4] __attribute__((aligned(16))); one[0] = one[1] = one[2] = one[3] = x; return vec_ld(0, reinterpret_cast<const float*>(one)); }
+struct Part {   // a piece of a line that goes round; one over its end lies elsewhere meanwhile
+    Fl* p; Fl* line; uint32_t at_, size, n; Fl buffer[96] __attribute__((aligned(16)));
+    void read(Fl* l, uint32_t a, uint32_t s, uint32_t many) { line = l; at_ = a; size = s; n = many; if (a + many <= s) { p = l + a; return; } p = buffer; const uint32_t first = s - a; std::memcpy(buffer, l + a, 4 * first); std::memcpy(buffer + first, l, 4 * (many - first)); }
+    void write() { if (p != buffer) return; const uint32_t first = size - at_; std::memcpy(line + at_, buffer, 4 * first); std::memcpy(line, buffer + first, 4 * (n - first)); }
+};
+}
+uint32_t fast_echo(uint32_t sides, uint32_t e) {
+    constexpr uint32_t N = 96; const uint32_t nt = at(e + 24), np = at(e + 60); uint32_t step = N;
+    const uint32_t n[3] = {at(e + 116), at(e + 120), at(e + 124)}, m[2] = {at(e + 184), at(e + 188)}, o[3] = {at(e + 224), at(e + 228), at(e + 232)};
+    for (uint32_t x : {nt, np ? np : N, n[0], n[1], n[2], m[0], m[1], o[0], o[1], o[2]}) if (x < step) step = x;
+    if (at(e + 268) || (step &= ~3u) < 16) return echo_single(sides, e);
+    static Fl in[3][N] __attribute__((aligned(16))), out[3][N] __attribute__((aligned(16))), early[3][N] __attribute__((aligned(16))), low[4][N] __attribute__((aligned(16)));
+    static Part T0, T1, T2, B, C, D, E, P, Q, R;
+    const uint32_t more = at(e + 312), other = at(e + 316), side[3] = {at(sides), at(sides + 4), at(sides + 8)};
+    for (int c = 0; c < 3; c++) for (uint32_t i = 0; i < N; i += 4) {
+        VI v = (VI)load(side[c] + 4 * i); if (more) v = vec_add(v, (VI)load(at(more + 4 * c) + 4 * i));
+        vec_st(vec_ctf(v, 0), 0, reinterpret_cast<float*>(in[c] + i));
+    }
+    const float lowBy_ = at<float>(e + 264);
+    const VF g0 = all(at<float>(e + 32)), g1 = all(at<float>(e + 36)), g2 = all(at<float>(e + 40)), k0 = all(at<float>(e + 140)), k1 = all(at<float>(e + 144)), k2 = all(at<float>(e + 148));
+    const VF pass = all(at<float>(e + 248)), lowBy = all(lowBy_), keep = all(1.0f - lowBy_), late = all(0.6f * at<float>(e + 308)), across = all(0.5f * at<float>(e + 300)), none = constant(s_minus);
+#define MUL(a, b) vec_madd(a, b, none)
+#define V(x) vec_ld(0, reinterpret_cast<const float*>(x))
+#define PUT(v, x) vec_st(v, 0, reinterpret_cast<float*>(x))
+    uint32_t t0 = at(e + 12), t1 = at(e + 16), t2 = at(e + 20), ip = at(e + 56), i0 = at(e + 104), i1 = at(e + 108), i2 = at(e + 112), p0 = at(e + 176), p1 = at(e + 180), q[3] = {at(e + 212), at(e + 216), at(e + 220)};
+    static Fl was[4] __attribute__((aligned(16))); for (int c = 0; c < 3; c++) was[c] = at<float>(e + 252 + 4 * c); was[3] = 0.0f;
+    VF last = V(was); const auto on = [](uint32_t a, uint32_t by, uint32_t size) { a += by; return a >= size ? a - size : a; };
+    for (uint32_t from = 0; from < N; ) {
+        const uint32_t many = N - from < step ? N - from : step;
+        for (uint32_t c = 0; c < 3; c++) {
+            Fl* const line = &at<float>(at(e + 4 * c));
+            T0.read(line, t0, nt, many); T1.read(line, t1, nt, many); T2.read(line, t2, nt, many); if (np) B.read(&at<float>(at(e + 44 + 4 * c)), ip, np, many);
+            C.read(&at<float>(at(e + 68 + 12 * c)), i0, n[0], many); D.read(&at<float>(at(e + 72 + 12 * c)), i1, n[1], many); E.read(&at<float>(at(e + 76 + 12 * c)), i2, n[2], many);
+            P.read(&at<float>(at(e + 152 + 8 * c)), p0, m[0], many); Q.read(&at<float>(at(e + 156 + 8 * c)), p1, m[1], many);
+            const Fl* const x_ = in[c] + from;
+            for (uint32_t i = 0; i < many; i += 4) {
+                const VF u = floats(C.p + i), v = floats(D.p + i), w = floats(E.p + i), r = floats(P.p + i), s_ = floats(Q.p + i); VF y = V(x_ + i);
+                PUT(vec_add(vec_add(MUL(g0, floats(T0.p + i)), MUL(g1, floats(T1.p + i))), MUL(g2, floats(T2.p + i))), early[c] + from + i);
+                if (np) { const VF x = y; y = floats(B.p + i); floats(x, B.p + i); }
+                floats(vec_add(y, MUL(u, k0)), C.p + i); floats(vec_add(y, MUL(v, k1)), D.p + i); floats(vec_add(y, MUL(w, k2)), E.p + i);
+                const VF f = vec_add(vec_add(vec_add(u, v), w), MUL(r, pass)), g = vec_add(vec_sub(r, MUL(f, pass)), MUL(s_, pass));
+                floats(f, P.p + i); floats(g, Q.p + i); PUT(MUL(keep, vec_sub(s_, MUL(g, pass))), low[c] + from + i);
+            }
+            if (np) B.write(); C.write(); D.write(); E.write(); P.write(); Q.write();
+        }
+        for (uint32_t i = from; i < from + many; i += 4) {
+            const VF a = V(low[0] + i), b = V(low[1] + i), c = V(low[2] + i), ac = vec_mergeh(a, c), ac2 = vec_mergel(a, c), b0 = vec_mergeh(b, none), b2 = vec_mergel(b, none);
+            const VF x0 = vec_add(vec_mergeh(ac, b0), MUL(lowBy, last)), x1 = vec_add(vec_mergel(ac, b0), MUL(lowBy, x0)), x2 = vec_add(vec_mergeh(ac2, b2), MUL(lowBy, x1)), x3 = vec_add(vec_mergel(ac2, b2), MUL(lowBy, x2)); last = x3;
+            const VF h0 = vec_mergeh(x0, x2), h1 = vec_mergeh(x1, x3), l0 = vec_mergel(x0, x2), l1 = vec_mergel(x1, x3);
+            PUT(vec_mergeh(h0, h1), low[0] + i); PUT(vec_mergel(h0, h1), low[1] + i); PUT(vec_mergeh(l0, l1), low[2] + i);
+        }
+        for (uint32_t c = 0; c < 3; c++) {
+            R.read(&at<float>(at(e + 200 + 4 * c)), q[c], o[c], many);
+            for (uint32_t i = 0; i < many; i += 4) { const VF z = floats(R.p + i), h = vec_add(V(low[c] + from + i), MUL(z, pass)); floats(h, R.p + i); PUT(vec_add(MUL(vec_sub(z, MUL(h, pass)), late), V(early[c] + from + i)), out[c] + from + i); }
+            R.write(); q[c] = on(q[c], many, o[c]);
+        }
+        t0 = on(t0, many, nt); t1 = on(t1, many, nt); t2 = on(t2, many, nt); if (np) ip = on(ip, many, np); i0 = on(i0, many, n[0]); i1 = on(i1, many, n[1]); i2 = on(i2, many, n[2]); p0 = on(p0, many, m[0]); p1 = on(p1, many, m[1]); from += many;
+    }
+    PUT(last, was); for (int c = 0; c < 3; c++) at<float>(e + 252 + 4 * c) = float(was[c]);
+    at(e + 12) = t0; at(e + 16) = t1; at(e + 20) = t2; if (np) at(e + 56) = ip; at(e + 104) = i0; at(e + 108) = i1; at(e + 112) = i2; at(e + 176) = p0; at(e + 180) = p1; at(e + 212) = q[0]; at(e + 216) = q[1]; at(e + 220) = q[2];
+    const VF by = all(at<float>(e + 320)), otherBy = all(at<float>(e + 324)); uint32_t to[3] = {}; if (other) for (int c = 0; c < 3; c++) to[c] = at(other + 4 * c);
+    for (uint32_t i = 0; i < N; i += 4) {
+        const VF l = V(out[0] + i), r = V(out[1] + i), s_ = V(out[2] + i), x = vec_add(l, MUL(vec_add(r, s_), across)), y = vec_add(r, MUL(vec_add(l, s_), across)), z = vec_add(s_, MUL(vec_add(l, r), across));
+        store((VF)vec_cts(MUL(x, by), 0), side[0] + 4 * i); store((VF)vec_cts(MUL(y, by), 0), side[1] + 4 * i); store((VF)vec_cts(MUL(z, by), 0), side[2] + 4 * i);
+        if (other) { store((VF)vec_cts(MUL(x, otherBy), 0), to[0] + 4 * i); store((VF)vec_cts(MUL(y, otherBy), 0), to[1] + 4 * i); store((VF)vec_cts(MUL(z, otherBy), 0), to[2] + 4 * i); }
+    }
+#undef MUL
+#undef V
+#undef PUT
     return 0;
 }
 
