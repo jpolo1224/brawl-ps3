@@ -2,6 +2,7 @@
 // PADRead. The Wii Remote's library is told that there is no remote; what the game calls of its driver is ours, which is
 // never started.
 #include "menu.h"
+#include "online.h"
 #include "ps3_runtime.h"
 #include <algorithm>
 #include <cmath>
@@ -104,18 +105,24 @@ GAME_FUNCTION(0x80215C54, PADReset) GIVE(1)
 GAME_FUNCTION(0x80215D5C, PADRecalibrate) GIVE(1)
 GAME_FUNCTION(0x80215E68, PADInit) GIVE(1)
 // (four records of 12 bytes): which of them can shake
+void online_local_pad(int i, uint8_t* r) {
+    const Player& s = s_players[i & 3]; std::memset(r, 0, 12); if (!s.here && s.step >= s.stepCount) { r[10] = 0xFF; return; }  // none there
+    const padData& p = s.pad; const uint16_t b = buttons(p); r[0] = uint8_t(b >> 8); r[1] = uint8_t(b);
+    stick(p, p.ANA_L_H, p.ANA_L_V, reinterpret_cast<int8_t*>(r + 2)); stick(p, p.ANA_R_H, p.ANA_R_V, reinterpret_cast<int8_t*>(r + 4));
+    r[6] = b & L ? 255 : 0; r[7] = b & R ? 255 : 0; r[8] = b & A ? 255 : 0; r[9] = b & B ? 255 : 0;
+}
 GAME_FUNCTION(0x80215FC4, PADRead) {
     uint32_t can = 0;
     for (uint32_t i = 0; i < 4; i++) {
-        const Player& s = s_players[i]; uint8_t* const r = ram(c.gpr[3] + 12 * i); std::memset(r, 0, 12);
-        if (!s.here && s.step >= s.stepCount) { r[10] = 0xFF; continue; }  // none there
-        const padData& p = s.pad; const uint16_t b = buttons(p); at<uint16_t>(c.gpr[3] + 12 * i) = b; can |= 0x80000000u >> i;
-        stick(p, p.ANA_L_H, p.ANA_L_V, reinterpret_cast<int8_t*>(r + 2)); stick(p, p.ANA_R_H, p.ANA_R_V, reinterpret_cast<int8_t*>(r + 4));
-        r[6] = b & L ? 255 : 0; r[7] = b & R ? 255 : 0; r[8] = b & A ? 255 : 0; r[9] = b & B ? 255 : 0;
+        uint8_t* const r = ram(c.gpr[3] + 12 * i); online_local_pad(int(i), r); if (online_pad) online_pad(int(i), r);
+        if (r[10] != 0xFF) can |= 0x80000000u >> i;
     }
     GIVE(can)
 }
-GAME_FUNCTION(0x802162A4, PADControlMotor) { if (c.gpr[3] < 4) s_players[c.gpr[3]].motor = c.gpr[4] == 1; return false; }
+GAME_FUNCTION(0x802162A4, PADControlMotor) {
+    const int n = c.gpr[3] < 4 ? online_motor ? online_motor(int(c.gpr[3])) : int(c.gpr[3]) : -1; if (n >= 0 && n < 4) s_players[n].motor = c.gpr[4] == 1;
+    return false;
+}
 
 // ---- the remotes' library: there is none
 constexpr int NO_REMOTE = -1; constexpr uint32_t NOTHING = 253;

@@ -7,10 +7,13 @@ rm -rf "$O"; mkdir -p "$O/o" "$O/toolkit"
 for a in "$I"/objs-*/objs.tgz; do tar xzf "$a" -C "$O/o"; done
 [ -n "$PACK" ] || rm -f "$O"/o/src_pack_*.o  # PACK=1: the program for a pack (LIFT_... say which, tools/lift/lift.cpp)
 tar xzf "$I/toolkit/toolkit.tgz" -C "$O/toolkit"; cp "$I"/toolkit/more/*.o "$L/"
+# ONLINE=<folder>: the part that plays over the network, which is built on its own (ps3/src/online.h)
+[ -z "$PACK" ] || [ -z "$ONLINE" ] || { for f in "$ONLINE"/*.o; do cp "$f" "$O/o/net_$(basename "$f")"; done; W=; for n in getaddrinfo freeaddrinfo getnameinfo pipe readlink; do W="$W -W $n -W .$n"; done; "$B-objcopy" $W "$O/o/compat_ps3compat.c.o"  # it has real ones
+  MORE="-L$ONLINE/../lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto"; }
 for f in "$O"/o/*.o; do "$B-objcopy" -O binary -j .hle_list "$f" "$O/one.bin" 2>/dev/null && [ -s "$O/one.bin" ] && cat "$O/one.bin"; rm -f "$O/one.bin"; done > "$O/hle.bin"
 echo "$(($(stat -f %z "$O/hle.bin") / 4)) functions of ours"
 bash "$R/tools/game_object.sh" "$DISC" "$O/hle.bin" | grep -E "tables|traps|places"
-LIBS="-lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmodule -lsysutil -lz -llv2 -lsysbase -lsysfs -lgcc"
+LIBS="$MORE -lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmodule -lsysutil -lz -llv2 -lsysbase -lsysfs -lgcc"
 # The C++ library sets up its streams first of all, before the toolkit has set up memory and system calls: let it wait
 ( cd "$O" && "$B-ar" x "$L/libstdc++.a" globals_io.o && for c in $("$B-objdump" -h globals_io.o | grep -oE "\.ctors\.[0-9]+"); do "$B-objcopy" --rename-section "$c=.ctors.60000" globals_io.o; done && mv globals_io.o o/ )
 # The toolkit's glob() setup asks for memory, and has the same turn as the C library's lock setup, which has to come first

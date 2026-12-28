@@ -230,6 +230,7 @@ void Lift::run() {
     for (auto& h : hle) entries.insert(h.first);
     for (uint32_t a : game::INSIDE) entries.insert(a);
     for (uint32_t a : game::WAITS) entries.insert(a);
+    if (asks.to) { for (uint32_t a : game::STOPS) entries.insert(a); entries.insert(game::NEXT_PICTURE); }
     for (u32 a : entries) if (at(a) >= 0) ins[at(a)].leader = true;
     vector<char> entry(N); for (u32 a : entries) if (at(a) >= 0) entry[at(a)] = 1;
 

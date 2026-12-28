@@ -81,6 +81,11 @@ constexpr uint32_t INSIDE[] = {IDLE, IDLE_DONE, DISPATCH, DECREMENTER, RESCHEDUL
 // first (kernel.cpp: Waiting), where interrupts are taken. Found by tools-local/scan.py: they load, compare and go back
 constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u, 0x801D95CCu, 0x801D97D8u, 0x801D986Cu, 0x801DA5E8u, 0x801FB35Cu, 0x801FB428u, 0x801FB678u,
     0x801FC578u, 0x801FC5B4u, 0x801FC620u, 0x801FC65Cu, 0x801FEFD8u, 0x801FF01Cu, 0x80200E58u};
+// Places where the part for playing over the network is asked before the game goes on (pack_net.cpp; only in a program with the
+// plug-in for it), made like the waits: the head of the main loop, two places where it settles how many frames to run, where its
+// frame counter is kept, its end; where the controllers have been read and where that thread goes round; where a match and its
+// stage begin. And the function that waits for the next picture
+constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u}, NEXT_PICTURE = 0x801E892Cu;
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
 // Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line

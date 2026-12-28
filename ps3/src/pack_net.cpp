@@ -2,15 +2,56 @@
 // game's code; here the hooks are converted along with the game (tools/lift/codes.cpp, "room" and "start"), so all that is
 // left is to put it together in its home and to run its first function once, before the game is entered.
 #include "game_image.h"
+#include "online.h"
 #include "ps3_runtime.h"
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
-extern "C" void ps3_call_game(uint32_t address, CpuContext*);
+extern "C" void ps3_call_game(uint32_t address, CpuContext*); extern bool ps3_one_step;  // frames.cpp: a test match
 namespace {
 constexpr uint32_t PLUGIN = 20560, START = 0x827F0000u;
-const game::Module* s_module;
+const game::Module* s_module; bool s_on;
+constexpr uint32_t TOP = 0x800171B4u, END = 0x80017508u;
+
+// The system's list of linked modules, where the plug-in stands on a Wii and is looked for. Its loader is not here, so it is put
+// in once the system has made its list, with the header as a link leaves it (modules.cpp)
+void list_plugin() {
+    constexpr uint32_t FIRST = 0x800030C8u, LAST = 0x800030CCu; const uint32_t mod = s_module->image, last = at(LAST), table = mod + at(mod + 0x10);
+    at(mod + 4) = 0; at(mod + 8) = last; at(last ? last + 4 : FIRST) = mod; at(LAST) = mod;
+    at(mod + 0x10) = table; at(mod + 0x24) += mod; at(mod + 0x28) += mod; at(mod + 0x48) += mod; at(mod + 0x2C) = 0;
+    for (uint32_t i = 1; i < s_module->sections; i++) if (s_module->at[i]) at(table + 8 * i) = s_module->at[i];
 }
+OnlineState state(CpuContext& c) { return {c.gpr, &c.lr, &c, uint32_t(sizeof c)}; }
+bool goes_on(CpuContext& c) { c.pc = host_place(c.pc) + game::WAIT_SKIP; return true; }
+
+// The places where the game stops for us (game::STOPS), in their order there
+bool top(CpuContext& c) {
+    static bool listed; if (!listed) { listed = true; list_plugin(); s_on = online_start && online_start(PS3_USRDIR "/net"); ps3_log("[net] playing over the network: %s\n", s_on ? "there" : "not in this program"); }
+    if (!s_on) return goes_on(c);
+    uint32_t target = 0;
+    switch (online_top(state(c), &target)) {
+    case ONLINE_SKIP: c.lr = host_place(END); c.pc = host_place(game::NEXT_PICTURE); return true;  // the game's other threads go on meanwhile
+    case ONLINE_CALL: c.lr = host_place(TOP); c.pc = host_place(target); return true;
+    }
+    return goes_on(c);
+}
+// The game runs as many steps for a picture as the screen had pictures since the last one. The fighters' bones are only laid out
+// anew with a drawing, so a step more or less changes where a hit lands: for two machines to agree it has to be one, always
+bool one() { return ps3_one_step || (s_on && online_drives()); }
+bool elapsed(CpuContext& c) { if (one()) c.gpr[20] = 1; return goes_on(c); }
+bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; at(c.gpr[23] + 0xFC) = at<uint16_t>(c.gpr[23] + 0xF8); } return goes_on(c); }
+template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) ask(state(c)); return goes_on(c); }
+#define STOP(n, name, does) NativeFunction s_stop##n(game::STOPS[n], does, name)
+STOP(0, "MainLoop", top); STOP(1, "MainLoopElapsed", elapsed); STOP(2, "MainLoopSteps", steps); STOP(3, "MainLoopFrameEnd", tell<online_frame_end>); STOP(4, "MainLoopEnd", tell<online_loop_end>);
+STOP(5, "PadsRead", tell<online_pads_read>); STOP(6, "PadsDone", tell<online_pads_done>); STOP(7, "MatchMade", tell<online_match_made>); STOP(8, "StageFile", tell<online_stage_file>);
+}
+const uint32_t ONLINE_TICKS = uint32_t(TICKS);
+uint8_t* online_ram(uint32_t a, uint32_t n) { if (a < 0x20000000u) a |= 0x80000000u; else if (a >= 0xC0000000u) a -= 0x40000000u; return inRam(a, n ? n : 1) ? ram(a) : nullptr; }
+uint64_t online_ticks() { return ticks() + (uint64_t(at(DATE)) << 32); }
+void online_say(const char* text) { ps3_log("[net] %s%s", text, *text && text[strlen(text) - 1] == '\n' ? "" : "\n"); }
+void online_message(const char* text, uint32_t, uint32_t) { ps3_log("[net] on the screen: %s\n", text); }
+void online_quit(const char* why) { ps3_quit(why); }
 // A program that was made with the plug-in needs its file; one that was made without has none
 bool pack_net_load() {
     { int count; const game::Module* m = ps3_modules(&count); if (!game::find(m, count, PLUGIN, 0)) return false; }

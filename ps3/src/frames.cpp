@@ -11,9 +11,8 @@
 #include <stdio.h>
 #include <cstring>
 #include <string>
-#include <vector>
 #include <sys/stat.h>
-extern "C" uint32_t ps3_ours; uint64_t kernel_idle();
+extern "C" uint32_t ps3_ours; bool ps3_one_step; uint64_t kernel_idle();
 namespace {
 constexpr uint32_t SCENES = 0x805A0060u, FRAMES = 0x901812A0u, RANDOM[3] = {0x805A00BCu, 0x805A0424u, 0x8059FF58u}, SERIAL = 0x8059C668u, GLOBAL = 0x805A00E0u, ENTRIES = 0x80624780u;
 #define DEBUG "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/"
@@ -47,24 +46,6 @@ uint32_t serial() {
     for (int i = 0; i < 18; i++) { int n = 0; for (uint32_t t = get(tasks + (i < 17 ? 0x14 + 4 * i : 0x130)); t && n < 4096; t = get(t + 8), n++) { const uint32_t id = get(t + 0x28); if (id < 0x20000 && id > most) most = id; } }
     return most + 1;
 }
-// The game's objects stand in lists, those with the same turn in the order in which they were made. Some are made when their file has
-// been read, so two loads of one match can leave them in two orders, and a hit then counts a frame sooner or later. Two machines have to
-// begin with the same order: here by name, those of one name as they are (the online service's program does the same, with one
-// machine's order for all: ApplyTaskOrder)
-int put_in_order() {
-    static const struct { uint32_t head, before, next, lists; } KINDS[3] = {{0x14, 4, 8, 17}, {0x58, 0xC, 0x10, 40}, {0xF8, 0x14, 0x18, 14}};
-    const uint32_t tasks = get(game::SDA - 17336); if (!tasks) return -1; int changed = 0;
-    auto name = [](uint32_t t) { const uint32_t p = get(t); return p ? reinterpret_cast<const char*>(ram(p)) : ""; };
-    for (auto& k : KINDS) for (uint32_t i = 0; i < k.lists; i++) {
-        std::vector<uint32_t> was, now; for (uint32_t t = get(tasks + k.head + 4 * i); t && was.size() < 4096; t = get(t + k.next)) was.push_back(t);
-        now = was; std::stable_sort(now.begin(), now.end(), [&](uint32_t a, uint32_t b) { return std::strncmp(name(a), name(b), 48) < 0; });
-        for (size_t n = 0; n < was.size(); n++) if (was[n] != now[n]) ps3_log("[order] list %x.%u place %u: %.40s, now %.40s\n", unsigned(k.head), unsigned(i), unsigned(n), name(was[n]), name(now[n]));
-        if (was == now) continue;
-        changed++; at(tasks + k.head + 4 * i) = now[0];
-        for (size_t n = 0; n < now.size(); n++) { at(now[n] + k.before) = n ? now[n - 1] : 0; at(now[n] + k.next) = n + 1 < now.size() ? now[n + 1] : 0; }
-    }
-    return changed;
-}
 int s_on = -1; unsigned s_seed; std::string s_text; FILE* s_file;
 // The disc's own setting for items is "medium", and a new saved game begins with it. A pack is played without: its makers give out a
 // saved game that says so. This comes before the saved game is read, so whoever wants items keeps them.
@@ -86,8 +67,9 @@ void begin() {
     items(); compare();
     if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
+    ps3_one_step = true;
     static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;
-    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = serial(); if (first) ps3_log("[order] %d lists changed\n", put_in_order()); }
+    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = serial(); }
     was = match;
 }
 void end() {
