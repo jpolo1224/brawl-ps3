@@ -113,16 +113,20 @@ bool whole(const std::string& dir, Wanted* wanted = nullptr, Content* content = 
     std::vector<std::pair<size_t, std::string>> in{{n, dir + "/files"}};
     if (content) content->folders.push_back("/files");
     Bar bar("Looking at the game's files.", n);
+    // debug/part.txt: for tests with only some of the disc's files
+    FILE* t = fopen(PS3_USRDIR "/debug/part.txt", "r"); const bool part = t != nullptr; if (t) fclose(t); unsigned lacking = 0;
     for (size_t i = 1; i < n; i++) {
         bar.add(1);
         while (in.size() > 1 && i >= in.back().first) in.pop_back();
         const size_t name = names + (w(12 * i) & 0xFFFFFF); if (name >= l.size()) return false;
         const std::string p = in.back().second + "/" + reinterpret_cast<const char*>(&l[name]);
         if (l[12 * i]) { in.push_back({w(12 * i + 8), p}); if (content) content->folders.push_back(p.substr(dir.size())); continue; }
-        if (sizeOf(p) != int64_t(w(12 * i + 8))) { ps3_log("[import] missing or not whole: %s\n", p.c_str()); return false; }
+        if (in.size() == 1 && !strncmp(reinterpret_cast<const char*>(&l[name]), "dummy", 5)) continue;  // 400 MB that only fill the disc
+        if (sizeOf(p) != int64_t(w(12 * i + 8))) { if (part) { lacking++; continue; } ps3_log("[import] missing or not whole: %s\n", p.c_str()); return false; }
         if (known) (*wanted)[p.substr(dir.size())] = SUMS[i];
         if (content) { content->files.push_back({p.substr(dir.size()), w(12 * i + 8)}); content->bytes += w(12 * i + 8); }
     }
+    if (lacking) ps3_log("[import] %u files are not there, as asked\n", lacking);
     return true;
 }
 // Down to a few folders deep, as Dolphin puts the game into one named DATA and players have their own order
