@@ -19,6 +19,8 @@
 
 extern "C" void dirty_mark(uint32_t, uint32_t);
 #define NAND PS3_USRDIR "/nand"
+// A pack has a saved game of its own beside the disc's
+static std::string root() { return pack_start ? NAND "-pack" : NAND; }
 #define DISC PS3_USRDIR "/disc"
 namespace {
 enum { OPEN = 1, CLOSE, READ, WRITE, SEEK, IOCTL, IOCTLV };
@@ -103,11 +105,11 @@ void findPlaces() {
 // ---- the saved games
 struct Open { std::string path; FILE* file; };
 std::map<int32_t, Open> s_files; int32_t s_nextFile = 32;
-std::string host(const char* p) { return std::string(NAND) + p; }
+std::string host(const char* p) { return root() + p; }
 std::string pathAt(uint32_t a) { return std::string(reinterpret_cast<const char*>(ram(a)), strnlen(reinterpret_cast<const char*>(ram(a)), 64)); }
 bool isDir(const std::string& p) { struct stat st; return !stat(p.c_str(), &st) && S_ISDIR(st.st_mode); }
 bool exists(const std::string& p) { struct stat st; return !stat(p.c_str(), &st); }
-void makeDirs(const std::string& p) { for (size_t i = sizeof NAND; i != std::string::npos; i = p.find('/', i + 1)) mkdir(p.substr(0, i).c_str(), 0777); mkdir(p.c_str(), 0777); }
+void makeDirs(const std::string& p) { for (size_t i = root().size() + 1; i != std::string::npos; i = p.find('/', i + 1)) mkdir(p.substr(0, i).c_str(), 0777); mkdir(p.c_str(), 0777); }
 std::vector<std::string> names(const std::string& p) { std::vector<std::string> v; if (DIR* d = opendir(p.c_str())) { while (dirent* e = readdir(d)) if (e->d_name[0] != '.') v.push_back(e->d_name); closedir(d); } return v; }
 bool removeAll(const std::string& p) { if (isDir(p)) { for (auto& n : names(p)) removeAll(p + "/" + n); return !rmdir(p.c_str()); } return !unlink(p.c_str()); }
 void usage(const std::string& p, uint32_t& blocks, uint32_t& inodes) {
@@ -224,12 +226,12 @@ void makeSettings() {
     auto half = [&](size_t o, uint16_t v) { all[o] = uint8_t(v >> 8); all[o + 1] = uint8_t(v); };
     half(4, n); for (int i = 0; i < n; i++) half(6 + 2 * i, uint16_t(places[i] + head)); half(6 + 2 * n, uint16_t(items.size() + head));
     std::copy(items.begin(), items.end(), all.begin() + head); std::memcpy(all.data() + 0x3FFC, "SCed", 4);
-    if (FILE* f = fopen(NAND "/shared2/sys/SYSCONF", "rb+")) {  // the language may be another than the last time
+    if (FILE* f = fopen(host("/shared2/sys/SYSCONF").c_str(), "rb+")) {  // the language may be another than the last time
         std::vector<char> b(0x4000); const size_t got = fread(b.data(), 1, b.size(), f); static const char name[] = "IPL.LNG"; const char now = char(settings_language());
         const size_t p = size_t(std::search(b.begin(), b.begin() + got, name, name + 7) - b.begin());
         if (p + 7 < got && b[p + 7] != now) { fseek(f, long(p) + 7, SEEK_SET); fputc(now, f); }
         fclose(f);
-    } else if (FILE* f = fopen(NAND "/shared2/sys/SYSCONF", "wb")) { fwrite(all.data(), 1, all.size(), f); fclose(f); }
+    } else if (FILE* f = fopen(host("/shared2/sys/SYSCONF").c_str(), "wb")) { fwrite(all.data(), 1, all.size(), f); fclose(f); }
     // where the console is from: the game reads this from memory, scrambled
     static const char text[] = "AREA=USA\r\nMODEL=RVL-001(USA)\r\nDVD=0\r\nMPCH=0x7FFE\r\nCODE=LU\r\nSERNO=123456789\r\nVIDEO=NTSC\r\nGAME=US\r\n";
     uint32_t key = 0x73B5DBFAu; for (uint32_t i = 0; i < 256; i++) { at<uint8_t>(0x80003800u + i) = uint8_t((i < sizeof text - 1 ? text[i] : 0) ^ key); key = key << 1 | key >> 31; }
