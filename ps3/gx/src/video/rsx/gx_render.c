@@ -16,8 +16,8 @@ static inline vector float vld_u(const u32 *p)
     return vec_perm(vec_ld(0, f), vec_ld(15, f), vec_lvsl(0, f));
 }
 /* One of the four in all four places. vec_splat of floats becomes a store, a load and a store and a load of the one number
- * with this compiler (it goes by vec_extract): four waits of forty cycles for what is one instruction. */
-#define VSPLAT(v, n) ((vector float)__builtin_altivec_vspltw((vector signed int)(v), (n)))
+ * with this compiler (it goes by vec_extract): four waits of forty cycles for what is one instruction. The builtin of that instruction fares the same. */
+#define VSPLAT(v, n) __extension__ ({ vector float all_; __asm__("vspltw %0,%1,%2" : "=v"(all_) : "v"((vector float)(v)), "i"(n)); all_; })
 #include "tev_program.h"
 #include "fp_tidy.h"
 #include "xf_program.h"

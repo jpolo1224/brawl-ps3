@@ -8,7 +8,7 @@
 #include <altivec.h>
 // This compiler makes a trip through memory of vec_splat (see VSPLAT in gx_render.c)
 #undef vec_splat
-#define vec_splat(v, n) ((vector float)__builtin_altivec_vspltw((vector signed int)(v), (n)))
+#define vec_splat(v, n) __extension__ ({ vector float all_; __asm__("vspltw %0,%1,%2" : "=v"(all_) : "v"((vector float)(v)), "i"(n)); all_; })
 #endif
 #include <cmath>
 #include <cstdint>
