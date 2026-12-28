@@ -6,6 +6,8 @@
 #include "ps3_runtime.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <type_traits>
 #include <vector>
 
 extern "C" void dirty_mark(uint32_t, uint32_t);
@@ -52,16 +54,48 @@ void write(uint32_t line, uint32_t a, const uint8_t* p, uint32_t s) {
 void number(uint32_t line, uint32_t a, uint32_t v, uint32_t s, bool moves) {
     uint8_t b[4]; game::put32(b, v); if (moves && line >= LISTS && line < LISTS_END) s_kind[(line - LISTS) / 8] = 0; write(line, a, b + 4 - s, s);
 }
-uint32_t safe(uint32_t a, uint32_t s) { return inRam(a, s) ? s == 4 ? at(a) : s == 2 ? at<uint16_t>(a) : at<uint8_t>(a) : 0; }
-struct Block { uint32_t pc, n; };
-Block& block(uint32_t k) { return at<Block>(BLOCKS + 8 * (k & 15)); }
-uint32_t& reg(uint32_t k) { return at(REGISTERS + 4 * (k & 15)); }
+uint32_t safe(uint32_t a, uint32_t s) { if (!inRam(a, s)) return 0; if (s == 4) return at(a); if (s == 2) return at<uint16_t>(a); return at<uint8_t>(a); }
+typedef std::remove_reference<decltype(at<uint32_t>(0))>::type Word;  // as it lies in the game's memory
+struct Block { Word pc, n; };
+Block& block(uint32_t k) { return *reinterpret_cast<Block*>(ram(BLOCKS + 8 * (k & 15))); }
+Word& reg(uint32_t k) { return at(REGISTERS + 4 * (k & 15)); }
+
+// Most lines come to nothing at every pass: what they write is code, or their condition does not hold. Where such lines
+// follow each other, the first one is told how far to go. "Nothing" for the lines that write code goes for the base they were
+// asked about with, the start of memory; while a condition does not hold, everything but conditions and jumps is nothing.
+uint16_t s_far[(LISTS_END - LISTS) / 8], s_farOff[(LISTS_END - LISTS) / 8];
+void forget() { std::memset(s_kind, 0, sizeof s_kind); std::memset(s_far, 0, sizeof s_far); std::memset(s_farOff, 0, sizeof s_farOff); }
+
+// How far from here on nothing happens; leaves the place there
+void learn(State& s) {
+    const uint32_t from = s.pc; uint32_t pc = from; const bool off = s.off & 1;
+    if (!off && s.ba != 0x80000000u) return;
+    while (pc - LISTS < LISTS_END - LISTS && pc - from < 0x60000u) {
+        const uint32_t w = at(pc), v = at(pc + 4), kind = w >> 29, t = w >> 25 & 7; uint32_t next = pc + 8;
+        if (kind == 0) {
+            if (t == 3) next += (v + 7) & ~7u; else if (t > 3) next += 8;
+            if (!off && (t < 2 || t > 3 || w >> 28 & 1 || s_kind[(pc - LISTS) / 8] != 2)) break;
+        } else if (off && (kind == 2 || kind == 4 || (kind == 3 && t < 2))) {
+        } else if (kind == 6 && ((off && !t) || (t && t < 3))) next += v * 8;
+        else if (kind == 6 && t == 3) {
+        } else break;
+        pc = next;
+    }
+    if (pc == from || pc > LISTS_END) return;
+    (off ? s_farOff : s_far)[(from - LISTS) / 8] = uint16_t((pc - from) / 8); s.pc = pc;
+}
 
 // Walks until a piece of code is to run (true: its line is at s.pc - 8) or the list ends.
 bool walk(State& s) {
     for (uint32_t steps = 0;; steps++) {
         if (steps > 200000 || !inRam(s.pc, 8)) { if (s_strange++ < 8) ps3_log("[codes] lost at %08x\n", unsigned(s.pc)); return false; }
-        const uint32_t line = s.pc, w = at(line), v = at(line + 4), kind = w >> 29, t = w >> 25 & 7, by = w & 0x01FFFFFFu; const bool p = w >> 28 & 1, on = !(s.off & 1);
+        const uint32_t line = s.pc, here = line - LISTS;
+        if (here < LISTS_END - LISTS) {
+            const uint16_t far = s.off & 1 ? s_farOff[here / 8] : s.ba == 0x80000000u ? s_far[here / 8] : 0;
+            if (far) { s.pc = line + far * 8u; continue; }
+            learn(s); if (s.pc != line) continue;
+        }
+        const uint32_t w = at(line), v = at(line + 4), kind = w >> 29, t = w >> 25 & 7, by = w & 0x01FFFFFFu; const bool p = w >> 28 & 1, on = !(s.off & 1);
         s.pc += 8; const uint32_t base = p ? s.po : s.ba & 0xFE000000u;
         auto strange = [&] { if (s_strange++ < 8) ps3_log("[codes] %08x: %08x %08x is not known\n", unsigned(line), unsigned(w), unsigned(v)); };
         auto condition = [&](uint32_t x, uint32_t y, uint32_t how) { const bool holds = how == 0 ? x == y : how == 1 ? x != y : how == 2 ? x > y : x < y; if (!holds) s.off |= 1; };
@@ -78,7 +112,7 @@ bool walk(State& s) {
             if (w & 1) s.off >>= 1;
             const bool was = s.off & 1; s.off = s.off << 1 | uint32_t(was); if (was) break;
             if (kind == 1) { const uint32_t a = base + by; if (t < 4) condition(safe(a & ~3u, 4), v, t & 3); else condition(safe(a & ~1u, 2) & ~(v >> 16) & 0xFFFF, v & 0xFFFF, t & 3); break; }
-            auto side = [&](uint32_t k) { return k == 15 ? base + (by & ~1u) : reg(k); }; const uint32_t m = ~v & 0xFFFF;
+            auto side = [&](uint32_t k) { return k == 15 ? base + (by & ~1u) : uint32_t(reg(k)); }; const uint32_t m = ~v & 0xFFFF;
             if (t >= 4) { strange(); break; }
             condition(safe(side(v >> 24 & 15), 2) & m, safe(side(v >> 28), 2) & m, t & 3); break; }
         case 2: {
@@ -96,11 +130,11 @@ bool walk(State& s) {
             break; }
         case 4: {
             if (!on) break;
-            uint32_t& r = reg(w); const uint32_t how = w >> 20 & 3; const bool from = w >> 16 & 1;
+            Word& r = reg(w); const uint32_t how = w >> 20 & 3; const bool from = w >> 16 & 1;
             if (t == 0) { r = v + (from ? base : 0) + (how & 1 ? r : 0); break; }
             if (t <= 2) { uint32_t a = v + (from ? base : 0); const uint32_t size = how == 0 ? 1 : how == 1 ? 2 : 4; if (t == 1) r = safe(a, size); else for (uint32_t q = 0; q <= (w >> 4 & 0xFFF); q++, a += size) number(line, a, r, size, true); break; }
             if (t <= 4) {  // a sum: of a register and the number in the line, or another register; either may be a place in memory
-                uint32_t x = r, y = t == 3 ? v : reg(v), *to = &r, z;
+                uint32_t x = r, y = t == 3 ? v : uint32_t(reg(v)), z; Word* to = &r;
                 if (w >> 16 & 1) { if (!inRam(r, 4)) { strange(); break; } to = &at(r); x = *to; }
                 if (w >> 17 & 1) y = safe(t == 3 ? base + y : y, 4);
                 switch (w >> 20 & 15) {
@@ -111,7 +145,7 @@ bool walk(State& s) {
                     default: z = x;
                 }
                 *to = z; break; }
-            const uint32_t n = w >> 8 & 0xFFFF; auto side = [&](uint32_t k) { return k == 15 ? base : reg(k); }; uint32_t a = side(w >> 4 & 15), b = side(w & 15); (t == 5 ? b : a) += v;
+            const uint32_t n = w >> 8 & 0xFFFF; auto side = [&](uint32_t k) { return k == 15 ? base : uint32_t(reg(k)); }; uint32_t a = side(w >> 4 & 15), b = side(w & 15); (t == 5 ? b : a) += v;
             if (inRam(a, n) && inRam(b, n)) for (uint32_t k = 0; k < n; k++) at<uint8_t>(b + k) = at<uint8_t>(a + k); else strange();
             break; }
         case 6:
@@ -163,7 +197,7 @@ GAME_FUNCTION(0x8000192C, CodesBegin) { const uint64_t t = ticks(); State s; beg
 GAME_FUNCTION(0x80001930, CodesNext) { const uint64_t t = ticks(); State s{(c.gpr[15] + c.gpr[4] + 7) & ~7u, c.gpr[6], c.gpr[16], c.gpr[8]}; give(c, s); s_time += ticks() - t; return false; }
 
 void pack_was_read(uint32_t to, uint32_t n) { if (to < LISTS_END && to + n > LISTS) { ps3_fill_places(LISTS, LISTS_END); std::memset(s_kind, 0, sizeof s_kind); } }
-void pack_code_came() { std::memset(s_kind, 0, sizeof s_kind); }
+void pack_code_came() { forget(); }
 void pack_start() {
     pack_card_start();
     const uint32_t* t = ps3_tables_rest(); const uint32_t n = *t++;
@@ -174,7 +208,7 @@ void pack_start() {
     State s; s_install = true;
     begin(s, true); while (walk(s)) s.pc += at(s.pc - 4) * 8;
     s = {SECOND + 8, 0x80000000u, 0x80000000u, 0}; while (walk(s)) s.pc += at(s.pc - 4) * 8;
-    s_install = false; std::memset(s_kind, 0, sizeof s_kind);
+    s_install = false; forget();
     ps3_fill_places(LISTS, LISTS_END);
     for (auto& l : s_laid) { ps3_fill_places(l.from, l.to); l.is.assign(ram(l.from), ram(l.to)); }
     ps3_log("[codes] %u pieces of code laid down, %u stretches of code in all\n", unsigned(n), unsigned(s_codes));
