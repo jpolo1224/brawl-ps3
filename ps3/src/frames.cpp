@@ -1,0 +1,58 @@
+// What a frame of a match came to, as one number: two machines that play the same match have to agree on it after every frame.
+// The number is the one that the online service's program calculates (sarahkittyy's, GPL-2.0-or-later:
+// FrameChecksum and ReadFighterFields), so that its recorded matches can be compared with ours.
+//
+// For now a test: with debug/frames.txt there (a number to begin from), every match begins from the same random numbers and every
+// frame of it goes to debug/frames.log.
+#include "ps3_runtime.h"
+#include "game_image.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <sys/stat.h>
+namespace {
+constexpr uint32_t SCENES = 0x805A0060u, FRAMES = 0x901812A0u, RANDOM[3] = {0x805A00BCu, 0x805A0424u, 0x8059FF58u}, SERIAL = 0x8059C668u, GLOBAL = 0x805A00E0u, ENTRIES = 0x80624780u;
+#define DEBUG "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/"
+bool real(uint32_t a) { return !(a & 3) && ((a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u)); }
+uint32_t get(uint32_t a) { return real(a) ? uint32_t(at(a)) : 0; }
+uint32_t crc(const uint32_t* v, int n) {   // the words' bytes the other way round, as a PC has them
+    uint32_t c = ~0u; for (int i = 0; i < n; i++) for (int k = 0; k < 4; k++) { c ^= v[i] >> 8 * k & 255; for (int b = 0; b < 8; b++) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0); } return ~c;
+}
+bool named(uint32_t scene, const char* name) { const uint32_t p = get(scene); return p >= 0x80000000u && p < 0x94000000u && !std::strncmp(reinterpret_cast<const char*>(ram(p)), name, 16); }
+bool inMatch() { return named(get(get(SCENES) + 4), "scMelee"); }
+struct Fighters { uint32_t f[4][6]; };
+Fighters fighters() {
+    Fighters r{}; for (auto& f : r.f) f[0] = 255;
+    const uint32_t mode = get(get(GLOBAL) + 8), entries = get(ENTRIES); if (!mode || !entries) return r;
+    unsigned ports = 0, seen = 0, players = 0; for (unsigned p = 0; p < 4; p++) if (*ram(mode + 0x99 + p * 0x5C) < 2) ports |= 1u << p, players++;
+    const unsigned n = std::min(std::min(get(ENTRIES + 4), 9u), players);
+    for (unsigned k = 0; k < n; k++) {
+        const uint32_t e = entries + k * 0x244, who = get(e + 0x58); if (get(e + 4) == ~0u || who >= 4 || !(ports >> who & 1) || seen >> who & 1) continue;
+        seen |= 1u << who; auto& f = r.f[who]; f[0] = *ram(e + 10);
+        if (const uint32_t data = get(get(e + 0x28))) f[1] = get(data + 0x24), f[2] = get(data + 0x34);
+        if (f[0] >= 4) continue;
+        const uint32_t all = get(get(get(e + 0x34 + 8 * f[0]) + 0x60) + 0xD8); if (!all) continue;
+        const uint32_t place = get(all + 12), status = get(all + 0x70); if (place) f[3] = get(place + 12), f[4] = get(place + 16); if (status) f[5] = get(status + 0x34);
+    }
+    return r;
+}
+int s_on = -1; unsigned s_seed; std::string s_text; FILE* s_file;
+void begin() {
+    if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
+    if (!s_on) return;
+    static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;
+    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = 0x10000; }
+    was = match;
+}
+void end() {
+    if (s_on <= 0 || !inMatch()) return;
+    const Fighters f = fighters(); const uint32_t all[5] = {get(FRAMES + 4), get(RANDOM[0]), get(RANDOM[1]), get(RANDOM[2]), crc(&f.f[0][0], 24)};
+    char line[400]; int n = std::snprintf(line, sizeof line, "%u %08x %08x %08x %08x %08x", unsigned(all[0]), unsigned(crc(all, 5)), unsigned(all[1]), unsigned(all[2]), unsigned(all[3]), unsigned(all[4]));
+    for (auto& p : f.f) if (p[0] != 255) for (uint32_t v : p) n += std::snprintf(line + n, sizeof line - n, " %x", unsigned(v));
+    s_text += line; s_text += '\n'; if (s_text.size() > 60000) { std::fwrite(s_text.data(), 1, s_text.size(), s_file); std::fflush(s_file); s_text.clear(); }
+}
+}
+// The game's main loop says here that its frames begin, and here that they are done
+GAME_FUNCTION(0x80147394, FramesBegin) { *ram(game::SDA - 16464) = 1; begin(); (void)c; return false; }
+GAME_FUNCTION(0x801473A0, FramesEnd) { *ram(game::SDA - 16464) = 0; end(); (void)c; return false; }
