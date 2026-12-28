@@ -9,8 +9,8 @@ namespace {
 constexpr uint32_t FIRST = 0x800030C8u, LAST = 0x800030CCu;  // the system's list of linked modules
 
 bool link_module(uint32_t mod, uint32_t bss) {
-    int count; const game::Module *all = ps3_modules(&count), *m = game::find(all, count, at(mod));
-    if (!m || at(mod + 0x1C) < 3 || game::file_sum(ram(mod), m->fixed) != m->sum) { ps3_log("[module] %u at %08x is not one of the disc's\n", unsigned(at(mod)), unsigned(mod)); return false; }
+    int count; const game::Module *all = ps3_modules(&count), *m = at(mod + 0x1C) < 3 ? nullptr : game::find(all, count, at(mod), game::file_sum(ram(mod), at(mod + 0x48)));
+    if (!m) { ps3_log("[module] %u at %08x is not one of the disc's\n", unsigned(at(mod)), unsigned(mod)); return false; }
     if (m->stays && (mod != m->image || bss != m->bss)) { ps3_log("[module] %s is at %08x and %08x, not at %08x and %08x\n", m->name, unsigned(mod), unsigned(bss), unsigned(m->image), unsigned(m->bss)); return false; }
     game::Image im{}; im.mem = ram(game::MEM1);
     if (!game::link(im, all, count, *m, {ram(mod), 0})) { ps3_log("[module] %s: %s\n", m->name, im.error); return false; }

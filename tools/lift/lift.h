@@ -34,7 +34,7 @@ struct Lift {
     std::map<uint32_t, int> waits;            // places of a loop where our code is called first
     std::map<uint32_t, int> soft;             // of these, the ones called only when something waits
     std::map<uint32_t, int> hle;              // our own functions, by the game's address
-    struct Op { uint32_t w; uint32_t to; uint8_t kind; };  // kind 0: as it is, 1: b/bl, 2: bc, 3 and 4: the upper and lower half of where the code for .to lies
+    struct Op { uint32_t w; uint32_t to; uint8_t kind; };  // kind 0: as it is, 1: b/bl, 2: bc, 3 and 4: the upper and lower half of where the code for .to lies, 5 and 6: of where the call before .to comes back to
     struct Ins { uint32_t at, w; uint32_t first; uint16_t n; bool leader, wide; uint32_t host; };
     std::vector<Ins> ins; std::vector<Op> ops; std::vector<uint32_t> out;
     std::multimap<uint32_t, std::pair<uint32_t, bool>> soon;      // places that ask for a piece of code (true) or for something at a fixed address
@@ -54,7 +54,13 @@ struct Lift {
     uint32_t after_call = 0, after_call2 = 0;  // floats (and second halves) that some code reads after a call, besides those a function has to keep
     std::vector<uint8_t> save;                // per instruction: part of saving or restoring a whole float register
     bool load(const std::string& disc);
-    bool codes(const std::vector<uint8_t>& gct, uint32_t list, uint32_t room);   // a mod's patches, codes.cpp
+    struct CodeList { std::vector<uint8_t> gct; uint32_t from, to; };
+    bool codes(const std::vector<CodeList>& lists);   // a mod's patches, codes.cpp
+    bool pokes(const char* text);
+    bool plugins(const std::string& text);            // LIFT_PLUGINS=<file>
+    std::map<uint32_t, uint32_t> tables;              // a mflr there gets this address: codes.cpp
+    std::map<uint32_t, uint32_t> callers;             // a lis and ori there put together the address code goes back to, for a comparison
+    std::vector<game::Range> laid;                    // code of the lists' that lies in the game's memory
     void run();
     int at(uint32_t a) const { return a < game::MEM1 || a >= game::IMAGE_END ? -1 : index[(a - game::MEM1) >> 2]; }
 };

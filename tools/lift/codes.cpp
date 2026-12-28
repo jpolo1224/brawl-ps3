@@ -4,93 +4,198 @@
 // code is done here, once, and the instructions in the list are converted like the game's own. What it does to anything else is
 // left for the PS3 to do at every picture; what cannot be told ahead of time is counted and named, never passed over.
 #include "lift.h"
+#include <sstream>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <set>
 using namespace std; typedef uint32_t u32;
 
 namespace {
+// The walk is the one that the Wii's program for these lists makes, instruction by instruction the same (USB Loader GX's
+// codehandleronly, entry 800018A8), only that it goes over the image. Values that come from memory which is not code may be
+// others by the time the game runs: what rests on them is marked, and code changed because of them is named.
 struct Walk {
-    Lift& l; const u32 list, size; vector<game::Range> bodies; map<string, int> n; map<string, vector<u32>> where;
-    u32 ba = 0x80000000u, po = 0x80000000u, gr[16] = {}; bool baKnown = true, poKnown = true; u32 grKnown = 0;
-    // conditions within conditions: 0 it holds, 1 it does not; and whether that is only so in the memory as it is at first
-    vector<char> off, guess;
+    Lift& l; const u32 list, size; vector<game::Range> bodies; map<string, int> n; map<string, vector<u32>> where; bool first = true;
+    int inside = 0; std::map<u32, u32> put; vector<game::Range> laid; vector<std::pair<u32, vector<uint8_t>>> away; std::set<u32> small;
+    struct V { u32 v = 0; bool sure = true; };
+    V ba{0x80000000u}, po{0x80000000u}, gr[16]; V blockAt[16], blockN[16]; u32 off = 0, guess = 0; // a bit for each condition in another: does not hold; is a guess
     bool code(u32 a) const { for (int k = 0; k < l.im.codes; k++) if (a >= l.im.code[k].from && a < l.im.code[k].to) return true; return false; }
     bool there(u32 a, u32 s) const { return a >= game::MEM1 && a < game::IMAGE_END && s <= game::IMAGE_END - a; }
+    bool mine(u32 a) const { return a >= list && a < list + size; }
     u32 word(u32 a) const { return game::be32(&l.mem[a - game::MEM1]); }
-    void say(const char* what, u32 at) { n[what]++; auto& v = where[what]; if (v.size() < 60) v.push_back(at); }
-    bool runs() const { for (char c : off) if (c) return false; return true; }
-    bool maybe() const { for (char c : guess) if (c) return true; return false; }
-    // bytes that the list writes at `a`; `at`: the code in the list
-    void write(u32 at, u32 a, const uint8_t* p, u32 s, bool known) {
-        if (!known) { say("writes to a place only known while it runs", at); return; }
-        bool any = false; if (there(a, s)) for (u32 k = 0; k < s; k++) any |= code(a + k);
-        if (!any) { say("writes to memory (left for the console)", at); return; }
-        if (!runs()) { say("CHANGES CODE under a condition that does not hold at first", at); return; }
-        bool same = true; for (u32 k = 0; k < s; k++) same &= l.mem[a - game::MEM1 + k] == p[k]; if (same) { say("code that is so already", at); return; }
-        if (maybe()) say("CHANGES CODE under a condition that holds at first", at);
-        for (u32 k = 0; k < s; k++) l.mem[a - game::MEM1 + k] = p[k];
-        say("changes of code put in", at);
+    void say(const char* what, u32 at) { n[what]++; auto& v = where[what]; if (v.size() < 4000) v.push_back(at); }
+    V read(V a, u32 s) { V r; if (!a.sure || !there(a.v, s)) { r.sure = false; if (there(a.v, s)) for (u32 k = 0; k < s; k++) r.v = r.v << 8 | l.mem[a.v - game::MEM1 + k]; return r; } for (u32 k = 0; k < s; k++) r.v = r.v << 8 | l.mem[a.v - game::MEM1 + k]; r.sure = code(a.v) || mine(a.v); return r; }
+    void write(u32 at, V a, const uint8_t* p, u32 s, bool sure = true) {
+        if (!there(a.v, s)) { say(a.sure ? "writes beyond the image (left for the console)" : "writes by way of a pointer (left for the console)", at); return; }
+        bool any = false; for (u32 k = 0; k < s; k += 1) if (code(a.v + k)) { any = true; break; }
+        if (!any && first && a.sure && sure && s >= 4 && !(a.v & 3)) away.push_back({a.v, vector<uint8_t>(p, p + s)});
+        if (!any) { if (a.sure && sure && !guess && mine(a.v)) memcpy(&l.mem[a.v - game::MEM1], p, s); say(a.sure ? "writes to memory (left for the console)" : "writes by way of a pointer (left for the console)", at); return; }
+        if (!a.sure) { say("MAY CHANGE CODE by way of a pointer", at); return; }
+        if (!memcmp(&l.mem[a.v - game::MEM1], p, s)) { say("code that is so already", at); return; }
+        if (!sure) { say("CHANGES CODE to a value only known while it runs", at); return; }
+        if (inside && first) say("CHANGES CODE under a condition", at);
+        for (u32 k = 0; k < s; k++) { auto e = put.insert({(a.v + k) & ~3u, at}); if (!e.second && e.first->second != at && first) { say("CHANGES CODE that was changed before", at); e.first->second = at; } }
+        memcpy(&l.mem[a.v - game::MEM1], p, s); say("changes of code put in", at);
     }
-    void word(u32 at, u32 a, u32 v, bool known) { uint8_t b[4]; game::put32(b, v); write(at, a, b, 4, known); }
+    void write(u32 at, V a, V v, u32 s = 4) { uint8_t b[4]; game::put32(b, v.v); write(at, a, b + 4 - s, s, v.sure); }
     bool walk() {
-        u32 k = 8; const u32 end = size;
-        while (k + 8 <= end) {
-            const u32 at = list + k, w = word(at), v = word(at + 4), type = w >> 24 & 0xEE, by = w & 0x01FFFFFFu; const bool p = w >> 28 & 1; const u32 a = (p ? po : ba) + by; const bool known = p ? poKnown : baKnown; const u32 t = type & 0xEE;
-            k += 8; if (w >> 24 == 0xF0) return true;
-            switch (t) {
-            case 0x00: { const u32 m = (v >> 16) + 1; vector<uint8_t> b(m, uint8_t(v)); write(at, a, b.data(), m, known); break; }
-            case 0x02: { const u32 m = (v >> 16) + 1; vector<uint8_t> b(2 * m); for (u32 q = 0; q < m; q++) game::put16(&b[2 * q], v & 0xFFFF); write(at, a, b.data(), 2 * m, known); break; }
-            case 0x04: word(at, a, v, known); break;
-            case 0x06: { if (v > end - k) return false; const vector<uint8_t> b(&l.mem[list + k - game::MEM1], &l.mem[list + k - game::MEM1] + v); write(at, a, b.data(), v, known); k += (v + 7) & ~7u; break; }
-            case 0x08: { const u32 c = word(list + k), up = word(list + k + 4), kind = c >> 28, m = (c >> 16 & 0xFFF) + 1, step = c & 0xFFFF; k += 8; for (u32 q = 0; q < m; q++) { uint8_t b[4]; game::put32(b, v + q * up); const u32 s = kind == 2 ? 4 : kind == 1 ? 2 : 1; write(at, a + q * step, b + 4 - s, s, known); } break; }
-            case 0x20: case 0x22: case 0x24: case 0x26: case 0x28: case 0x2A: case 0x2C: case 0x2E: {
-                if (by & 1 && !off.empty()) { off.pop_back(); guess.pop_back(); }     // ends the one before first
-                const u32 x = (p ? po : ba) + (by & ~1u); bool holds = false; const bool can = (p ? poKnown : baKnown) && there(x, 4);
-                if (can) { if (t < 0x28) { const u32 m = word(x); holds = t == 0x20 ? m == v : t == 0x22 ? m != v : t == 0x24 ? m > v : m < v; } else { const u32 m = (word(x & ~3u) >> (x & 2 ? 0 : 16) & 0xFFFF) & ~(v >> 16), y = v & 0xFFFF; holds = t == 0x28 ? m == y : t == 0x2A ? m != y : t == 0x2C ? m > y : m < y; } }
-                off.push_back(!holds); guess.push_back(!(can && code(x))); say("conditions", at); break; }
-            case 0x40: case 0x48: case 0x42: case 0x4A: case 0x44: case 0x4C: case 0x46: case 0x4E: {
-                u32& r = t < 0x48 ? ba : po; bool& rk = t < 0x48 ? baKnown : poKnown; const bool add = w >> 20 & 1, g = w >> 16 & 1; const u32 q = w & 15; u32 x = v; bool xk = true;
-                if (t == 0x46 || t == 0x4E) { r = list + k + u32(int32_t(int16_t(w & 0xFFFF))) * 8; rk = true; break; }
-                if (g) { x += gr[q]; xk &= grKnown >> q & 1; } if (w >> 12 & 1) { x += p ? po : ba; xk &= p ? poKnown : baKnown; }
-                if (t == 0x44 || t == 0x4C) { say("writes to memory (left for the console)", at); break; }
-                if (t == 0x40 || t == 0x48) { xk = false; x = 0; }     // what stands in memory by then
-                if (!runs() || maybe()) xk = false;
-                if (add) { r += x; rk &= xk; } else { r = x; rk = xk; } break; }
-            case 0x60: case 0x62: case 0x64: case 0x66: case 0x68: say("JUMPS AND LOOPS IN THE LIST", at); break;
-            case 0x80: { const u32 q = w & 15; if (w >> 20 & 1) gr[q] += v; else gr[q] = v, grKnown |= 1u << q; if (w >> 16 & 1 || !runs() || maybe()) grKnown &= ~(1u << q); break; }
-            case 0x82: grKnown &= ~(1u << (w & 15)); break;
-            case 0x84: say("registers written to memory (left for the console)", at); break;
-            case 0x86: case 0x88: grKnown &= ~(1u << (w & 15)); break;
-            case 0x8A: case 0x8C: say("memory copied (left for the console)", at); break;
-            case 0xA0: case 0xA2: case 0xA4: case 0xA6: case 0xA8: case 0xAA: case 0xAC: case 0xAE: off.push_back(1); guess.push_back(1); say("conditions", at); break;
-            case 0xC0: { const u32 m = v * 8; if (m > end - k) return false; bodies.push_back({list + k, list + k + m}); l.entries.insert(list + k); say("pieces of code run at every picture", at); k += m; break; }
-            case 0xC2: { const u32 m = v * 8; if (!m || m > end - k) return false; const u32 body = list + k; k += m;
-                if (!known) { say("HOOKS AT A PLACE ONLY KNOWN WHILE IT RUNS", at); break; }
-                if (!code(a)) { say("HOOKS OUTSIDE THE CODE", at); break; }
-                if (!runs()) { say("HOOKS under a condition that does not hold at first", at); break; }
-                if (maybe()) say("HOOKS under a condition that holds at first", at);
-                game::put32(&l.mem[body + m - 4 - game::MEM1], 0x48000000u | (a + 4 - (body + m - 4) & 0x03FFFFFCu)); game::put32(&l.mem[a - game::MEM1], 0x48000000u | (body - a & 0x03FFFFFCu));
-                bodies.push_back({body, body + m}); say("hooks put in", at); break; }
-            case 0xC6: if (!known || !code(a) || !runs()) { say("JUMPS that could not be put in", at); break; } if (maybe()) say("JUMPS under a condition that holds at first", at); game::put32(&l.mem[a - game::MEM1], 0x48000000u | (v - a & 0x03FFFFFCu) | (w & 1)); say("jumps put in", at); break;
-            case 0xCC: off.push_back(1); guess.push_back(1); say("switches", at); break;
-            case 0xCE: { const u32 x = p ? po : ba; const bool holds = x >= (v & 0xFFFF0000u) && x < v << 16; off.push_back(!holds); guess.push_back(!known); say("conditions", at); break; }
-            case 0xE0: off.clear(); guess.clear(); if (v >> 16) ba = v & 0xFFFF0000u, baKnown = true; if (v & 0xFFFF) po = v << 16, poKnown = true; break;
-            case 0xE2: { u32 m = w & 0xFF; if (w >> 20 & 1 && !off.empty()) off.back() ^= 1; while (m-- && !off.empty()) off.pop_back(), guess.pop_back(); if (v >> 16) ba = v & 0xFFFF0000u, baKnown = true; if (v & 0xFFFF) po = v << 16, poKnown = true; break; }
-            default: say("UNKNOWN KINDS", at); fprintf(stderr, "a code list: %08X %08X at %08X is not known\n", w, v, at); return false;
+        u32 pc = list + 8; long steps = 0;
+        for (;; ) {
+            if (pc < list || pc + 8 > list + size) { say("LEFT THE LIST", pc); return true; }
+            if (++steps > 4000000) { fprintf(stderr, "a code list without an end\n"); return false; }
+            const u32 at = pc, w = word(pc), v = word(pc + 4), g = w >> 29, t = w >> 25 & 7, by = w & 0x01FFFFFFu; const bool p = w >> 28 & 1; pc += 8;
+            const bool on = !(off & 1); V base = p ? po : V{ba.v & 0xFE000000u, ba.sure}; V a{base.v + by, base.sure};
+            auto condition = [&](V x, V y, u32 mask, int how, bool half) {
+                (void)x; (void)y; (void)mask; (void)how; (void)half; if (w & 1) inside--; inside = (inside < 0 ? 0 : inside) + 1; };  // each is taken as holding: a condition cannot take a hook out again here
+            if (g == 0) {
+                if (t == 3) { if (v > list + size - pc) return false; if (on) { const vector<uint8_t> b(&l.mem[pc - game::MEM1], &l.mem[pc - game::MEM1] + v); write(at, a, b.data(), v); } pc += (v + 7) & ~7u; continue; }
+                if (t > 3) { const u32 c = word(pc), up = word(pc + 4), kind = c >> 28; pc += 8; if (t != 4) say("SERIAL WRITES OF AN UNUSUAL KIND", at); if (on) for (u32 q = 0; q <= (c >> 16 & 0xFFF); q++) write(at, {a.v + q * (c & 0xFFFF), a.sure}, {v + q * up}, kind == 0 ? 1 : kind == 1 ? 2 : 4); continue; }
+                if (!on) continue;
+                if (t == 2) { a.v &= ~3u; write(at, a, {v}); continue; }
+                const u32 m = (v >> 16) + 1; vector<uint8_t> b(m << t); for (u32 q = 0; q < m; q++) if (t) game::put16(&b[2 * q], v & 0xFFFF); else b[q] = uint8_t(v); write(at, a, b.data(), u32(b.size())); continue;
             }
+            if (g == 1) { V x, y; const bool half = t >= 4; condition(x, y, ~(v >> 16) & 0xFFFF, t & 3, half); if (first) say("conditions", at); continue; }
+            if (g == 2) { if (!on) continue; const bool isPo = t >= 4; V& r = isPo ? po : ba; const u32 k = t & 3, q = w & 15; V x{v};
+                if (k == 3) { x = {pc + u32(int32_t(int16_t(w & 0xFFFF)))}; }
+                else { if (w >> 12 & 1) { x.v += gr[q].v; x.sure &= gr[q].sure; } if (k == 2) { write(at, {base.v + x.v, base.sure && x.sure}, r); continue; } if (w >> 16 & 1) { x.v += base.v; x.sure &= base.sure; } if (k == 0) x = read(x, 4); }
+                if (w >> 20 & 1) { x.v += r.v; x.sure &= r.sure; } if (guess) x.sure = false; r = x; continue; }
+            if (g == 3) { const u32 b = v & 15, s = w >> 20 & 3; 
+                if (t >= 2) { if (s == 1) continue;
+                    if (t == 2) { pc = blockAt[b].v; continue; } if (t > 3) blockAt[b] = {pc}; pc += u32(int32_t(int16_t(w & 0xFFFF))) * 8; continue; }
+                if (!on) continue; if (t == 0) { blockAt[b] = {pc}; blockN[b] = {w & 0xFFFF}; continue; } if (blockN[b].v) { blockN[b].v--; pc = blockAt[b].v; } continue; }
+            if (g == 4) { if (!on) continue; V& r = gr[w & 15]; const u32 how = w >> 20 & 3; const bool rel = w >> 16 & 1;
+                if (t == 0) { V x{v}; if (rel) { x.v += base.v; x.sure &= base.sure; } if (how & 1) { x.v += r.v; x.sure &= r.sure; } if (guess) x.sure = false; r = x; continue; }
+                if (t <= 2) { V x{v}; if (rel) { x.v += base.v; x.sure &= base.sure; } const u32 s = how == 0 ? 1 : how == 1 ? 2 : 4; if (t == 1) { r = read(x, s); if (guess) r.sure = false; } else for (u32 q = 0; q <= (w >> 4 & 0xFFF); q++) write(at, {x.v + q * s, x.sure}, r, s); continue; }
+                if (t <= 4) { r.sure = false; say("SUMS IN THE LIST", at); continue; }
+                { auto side = [&](u32 i) { V x = i == 15 ? base : gr[i]; return x; }; V to = side(w & 15), from = side(w >> 4 & 15); (t == 5 ? to : from).v += v; const u32 s = w >> 8 & 0xFFFF; (void)s; say("memory copied (left for the console)", at); if (there(to.v, s ? s : 1)) for (u32 q = 0; q < s; q++) if (code(to.v + q)) { say("COPIES INTO CODE", at); break; } continue; } }
+            if (g == 5) { say("CONDITIONS BETWEEN PLACES IN MEMORY", at); condition({0, false}, {0, false}, ~0u, t & 3, true); continue; }
+            if (g == 6) {
+                if (t == 0) { const u32 m = v * 8; if (m > list + size - pc) return false; if (on && first) { bodies.push_back({pc, pc + m}); l.entries.insert(pc); say("pieces of code run at every picture", at); if (guess) say("PIECES OF CODE RUN under a condition that is a guess", at); } pc += m; continue; }
+                if (t == 1 || t == 2) { const u32 m = v * 8, body = pc; if (!m || m > list + size - pc) return false; pc += m; if (!on) { if (first) say("hooks whose condition does not hold", at); continue; } a.v &= ~3u;
+                    if (!a.sure) { say("HOOKS AT A PLACE ONLY KNOWN WHILE IT RUNS", at); continue; } if (!there(a.v, 4)) { if (first) say("HOOKS OUTSIDE THE IMAGE", at); continue; } if (first && !code(a.v)) { small.insert(a.v); say("jumps laid where no code was", at); } if (inside && first) say("HOOKS under a condition", at);
+                    if (first) { auto e = put.insert({a.v, at}); if (!e.second) say("HOOKS where code was changed before", at); }
+                    game::put32(&l.mem[body + m - 4 - game::MEM1], 0x48000000u | ((a.v + 4 - (body + m - 4)) & 0x03FFFFFCu)); game::put32(&l.mem[a.v - game::MEM1], 0x48000000u | ((body - a.v) & 0x03FFFFFCu));
+                    if (first) { bodies.push_back({body, body + m}); say("hooks put in", at); } continue; }
+                if (t == 3) { if (!on) continue; a.v &= ~3u; V x{0x48000000u | (((v & ~3u) - a.v) & 0x03FFFFFCu) | (w & 1)}; if (first) say("jumps", at); write(at, a, x); continue; }
+                if (t == 6) { say("SWITCHES", at); continue; }
+                say("CONDITIONS OF AN UNUSUAL KIND", at); condition({0, false}, {0, false}, ~0u, 0, false); continue; }
+            if (p) { if (t == 0) return true; say("SEARCHES AND SUMS OVER MEMORY", at); if (t > 3) return false; pc += 8 * (v & 0xFF); continue; }
+            if (t == 0) inside = 0; else { const int m = int(w & 31); inside = inside > m ? inside - m : 0; if (w >> 20 & 1) inside++; }
+            if (v >> 16) ba = {v & 0xFFFF0000u}; if (v & 0xFFFF) po = {v << 16};
         }
-        return true;
     }
 };
 }
 
-bool Lift::codes(const vector<uint8_t>& gct, uint32_t list, uint32_t room) {
-    if (gct.size() < 16 || gct.size() > room || game::be32(&gct[0]) != 0x00D0C0DEu || game::be32(&gct[4]) != 0x00D0C0DEu) { fprintf(stderr, "not a code list, or too long\n"); return false; }
-    memcpy(&mem[list - game::MEM1], gct.data(), gct.size());
-    Walk w{*this, list, u32(gct.size())}; if (!w.walk()) { fprintf(stderr, "the code list is broken\n"); return false; }
-    for (auto& r : w.bodies) { if (im.codes == int(sizeof im.code / sizeof *im.code)) { fprintf(stderr, "too many pieces of code\n"); return false; } im.code[im.codes++] = r; }
-    printf("a code list of %zu lines at %08X\n", gct.size() / 8 - 1, list);
-    for (auto& e : w.n) { printf("%8d %s", e.second, e.first.c_str()); if (e.first[0] >= 'A' && e.first[0] <= 'Z') for (size_t k = 0; k < w.where[e.first].size() && k < 8; k++) printf(" %08X", w.where[e.first][k]); puts(""); }
+// Looks like instructions, and goes back at its end: a table does neither
+static bool instructions(const vector<uint8_t>& b) {
+    const size_t n = b.size() / 4; size_t good = 0; bool back = false;
+    for (size_t k = 0; k < n; k++) { const u32 w = game::be32(&b[4 * k]), op = w >> 26; back |= w == 0x4E800020u || w == 0x4E800420u; good += (op >= 7 && op <= 55 && op != 9 && op != 22 && op != 30 && !(op == 17)) || op == 59 || op == 63 || op == 56 || op == 60; }
+    return back && good * 10 >= n * 9;
+}
+// The way into the list's program, which on a Wii lies at 800018A8: it keeps the registers, and lets ours (ps3/src/codes.cpp)
+// walk the list from one piece of code in it to the next. Then what stands at the end of the two functions it is hung on, one
+// for the time until the game's first screen has gone and one from then on (as Hooktype.asm in the list asks): a look at 80497ED0.
+constexpr u32 WAY_IN = 0x800018A8u, FROM_SOUND = 0x80001928u, FROM_PICTURE = 0x8000193Cu;
+constexpr u32 PROGRAM[] = {0x9421FF00, 0x90010090, 0x7C0802A6, 0x90010104, 0x7C000026, 0x90010094, 0x7C0902A6, 0x90010098, 0x7C0102A6, 0x9001009C, 0xBC610010, 0x4800004D, 0x2C050000, 0x41820014,
+    0x7DE803A6, 0x4E800021, 0x4800003D, 0x4BFFFFEC, 0x8001009C, 0x7C0103A6, 0x80010098, 0x7C0903A6, 0x80010094, 0x7C0FF120, 0x80010104, 0x7C0803A6, 0x80010090, 0xB8610010, 0x38210100, 0x4E800020,
+    0x4E800020, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0000, 0x4182FF74, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0001, 0x4182FF60, 0x4E800020};
+// pokes: "address:value[:only if it holds this],...": what a pack's gc.txt has changed besides
+bool Lift::pokes(const char* text) {
+    unsigned a, v, was; int n;
+    for (const char* p = text; *p; p += n + (p[n] == ',')) {
+        n = 0; const int k = sscanf(p, "%x:%x%n", &a, &v, &n); if (k != 2 || a < game::MEM1 || a >= game::HOMES || (a & 3)) return false;
+        u32 now = game::be32(&mem[a - game::MEM1]); int m = 0; if (p[n] == ':') { if (sscanf(p + n, ":%x%n", &was, &m) != 1) return false; n += m; if (now != was) { printf("%08X holds %08X, not %08X: left as it is\n", a, now, was); continue; } }
+        game::put32(&mem[a - game::MEM1], v);
+    }
     return true;
+}
+bool Lift::codes(const vector<CodeList>& lists) {
+    auto piece = [&](u32 from, u32 to) { if (im.codes == int(sizeof im.code / sizeof *im.code)) { fprintf(stderr, "too many pieces of code\n"); return false; } im.code[im.codes++] = {from, to}; return true; };
+    vector<game::Range> all; std::map<u32, u32> put; vector<std::pair<u32, vector<uint8_t>>> rest;
+    for (auto& c : lists) {
+        const auto& gct = c.gct; const u32 list = c.from;
+        if (gct.size() < 16 || gct.size() > c.to - c.from || game::be32(&gct[0]) != 0x00D0C0DEu || game::be32(&gct[4]) != 0x00D0C0DEu) { fprintf(stderr, "not a code list, or too long\n"); return false; }
+        memcpy(&mem[list - game::MEM1], gct.data(), gct.size());
+        Walk w{*this, list, u32(gct.size())}; w.put = put; if (!w.walk()) { fprintf(stderr, "the code list is broken\n"); return false; }
+        put = w.put; put.insert({0, 0});
+        for (auto& r : w.bodies) { if (!piece(r.from, r.to)) return false; all.push_back(r); }
+        for (u32 a : w.small) { if (!piece(a, a + 4)) return false; all.push_back({a, a + 4}); laid.push_back({a, a + 4}); entries.insert(a); }
+        for (auto& e : w.away) if (!instructions(e.second)) rest.push_back(e); else {
+            const u32 to = (e.first + u32(e.second.size())) & ~3u; bool twice = false; for (auto& r : laid) twice |= e.first < r.to && to > r.from; if (twice) { printf("LAID TWICE: %08X\n", e.first); continue; }
+            memcpy(&mem[e.first - game::MEM1], e.second.data(), e.second.size()); if (!piece(e.first, to)) return false; all.push_back({e.first, to}); laid.push_back({e.first, to}); entries.insert(e.first); w.n["pieces of code laid into memory"]++; }
+        printf("a code list of %zu lines at %08X\n", gct.size() / 8 - 1, list);
+        for (auto& e : w.n) { printf("%8d %s", e.second, e.first.c_str()); if (e.first[0] >= 'A' && e.first[0] <= 'Z') for (size_t k = 0; k < w.where[e.first].size() && k < (getenv("LIFT_CODES_ALL") ? 4000 : 8); k++) printf(" %08X", w.where[e.first][k]); puts(""); }
+    }
+    // what does not go back by itself, but is jumped to
+    { std::set<u32> to; for (int k = 0; k < im.codes; k++) for (u32 a = im.code[k].from; a < im.code[k].to; a += 4) { const u32 v = game::be32(&mem[a - game::MEM1]); if (v >> 26 == 18) to.insert(game::branch(a, v)); }
+      for (auto& e : rest) { const u32 end = (e.first + u32(e.second.size())) & ~3u; auto t = to.lower_bound(e.first); if (t == to.end() || *t >= end || e.second.size() < 8) continue; memcpy(&mem[e.first - game::MEM1], e.second.data(), e.second.size()); if (!piece(e.first, end)) return false; all.push_back({e.first, end}); laid.push_back({e.first, end}); entries.insert(e.first); printf("a piece that is jumped to: %08X, %zu bytes\n", e.first, e.second.size()); } }
+    // the way in, and the places it is hung on
+    for (size_t k = 0; k < sizeof PROGRAM / 4; k++) game::put32(&mem[WAY_IN + 4 * k - game::MEM1], PROGRAM[k]);
+    if (!piece(WAY_IN, WAY_IN + sizeof PROGRAM)) return false; entries.insert(WAY_IN); laid.push_back({WAY_IN, WAY_IN + sizeof PROGRAM});
+    game::put32(&mem[0x80200984u - game::MEM1], 0x48000000u | ((FROM_SOUND - 0x80200984u) & 0x03FFFFFCu)); game::put32(&mem[0x801E9A2Cu - game::MEM1], 0x48000000u | ((FROM_PICTURE - 0x801E9A2Cu) & 0x03FFFFFCu));
+    // A table right behind a call: `bl over; .long ...; over: mflr r5`. Converted code goes back to an address of the PS3's, so
+    // the call becomes a jump, and the register is given the address the table has on a Wii.
+    // The same with the table further on (the register is read some instructions later); with nothing between, to jump into a
+    // row of instructions by number; and `bl x; mflr` with a blrl at x, which gives the address behind that.
+    auto word = [&](u32 a) { return game::be32(&mem[a - game::MEM1]); }; int n = 0;
+    for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) {
+        const u32 w = word(a), t = game::branch(a, w); if (w >> 26 != 18 || !(w & 1) || t <= a || t >= r.to) continue;
+        auto reads = [&](u32 q) { return (word(q) & 0xFC1FFFFFu) == 0x7C0802A6u; };
+        if (word(t) == 0x4E800021u && reads(a + 4)) { game::put32(&mem[a - game::MEM1], 0x60000000u); tables[a + 4] = t + 4; n++; printf("%s%08X", n == 1 ? "tables behind a call:" : " ", a); continue; }
+        u32 m = t; while (m < r.to && m < t + 48 && !reads(m) && !(word(m) >> 26 == 18) && word(m) >> 26 != 19) m += 4;
+        if (m >= r.to || !reads(m)) continue;
+        const u32 reg = word(m) >> 21 & 31; bool back = false, jumps = false; for (u32 q = r.from; q < r.to; q += 4) back |= word(q) == (0x7C0803A6u | reg << 21);
+        for (u32 q = m; q < r.to && q < m + 32; q += 4) jumps |= word(q) == 0x4E800420u;
+        if (back || (t == a + 4 && !jumps)) continue;
+        game::put32(&mem[a - game::MEM1], w & ~1u); tables[m] = a + 4; n++; printf("%s%08X", n == 1 ? "tables behind a call:" : " ", a);
+        if (t == a + 4) for (u32 q = m; q < r.to; q += 4) entries.insert(q);
+        for (u32 q = a + 4; q < t; q += 4) { const u32 v = word(q); for (auto& x : all) if (v >= x.from && v < x.to && !(v & 3)) entries.insert(v); }
+    }
+    if (n) puts("");
+    auto code = [&](u32 a) { for (int k = 0; k < im.codes; k++) if (a >= im.code[k].from && a < im.code[k].to) return true; return false; };
+    // addresses of code: put together by lis and ori in the lists' code, and in what the lists write into memory
+    for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a); if (w >> 26 != 24) continue; const u32 s = w >> 21 & 31;
+        for (u32 q = a - 4; q >= r.from && q + 64 > a; q -= 4) { const u32 p = word(q); if (p >> 26 == 15 && (p >> 21 & 31) == s && !(p >> 16 & 31)) { const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && code(v)) entries.insert(v); break; } } }
+    // who has called: a piece may compare the way back with the address after some call. Ours leads back to the PS3's code
+    for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) {
+        const u32 w = word(a), s = w >> 21 & 31; if (w >> 26 != 24 || (w >> 16 & 31) != s || a == r.from) continue; const u32 p = word(a - 4), v = p << 16 | (w & 0xFFFF); if (p >> 26 != 15 || (p >> 21 & 31) != s || (p >> 16 & 31) || (v & 3) || !code(v) || !code(v - 4)) continue;
+        const u32 before = word(v - 4); if (!(before >> 26 == 18 && before & 1) && before != 0x4E800421u) continue;
+        for (u32 q = a + 4; q < r.to && q < a + 48; q += 4) { const u32 c = word(q); if (c == (0x7C0903A6u | s << 21)) break; if (c >> 26 == 31 && ((c >> 1 & 0x3FF) == 0 || (c >> 1 & 0x3FF) == 32) && ((c >> 16 & 31) == s || (c >> 11 & 31) == s)) { callers[a - 4] = callers[a] = v; printf("asks whether the call before %08X has led there: %08X\n", v, a); break; } }
+    }
+    for (auto& c : lists) for (u32 a = c.from; a + 4 <= c.from + c.gct.size(); a += 4) { const u32 v = word(a); if (!(v & 3) && v >= game::MEM1 + 0x4000 && v < game::IMAGE_END && code(v)) entries.insert(v); }
+    if (const char* f = getenv("LIFT_CHANGED")) if (FILE* o = fopen(f, "w")) { for (auto& e : put) if (e.first) fprintf(o, "%08X %08X\n", e.first, e.second); fclose(o); }
+    return true;
+}
+// Plugins that patch the game while it runs: their code is converted like any module's, but what they would write
+// into the game's code has to be there before. One line each, places as in the plugin's own calls (from the start of the
+// module's code; module 0: an address):  after|instead|keep <module> <place> <plugin> <function>,  off|given <core> <function>.
+// after: the instruction there, then the function with all registers kept; instead: a jump to it; keep: the same, and the
+// plugin is told where the old way goes on. off: a function of the core that has nothing left to do; given: the one that tells.
+bool Lift::plugins(const string& text) {
+    constexpr u32 AT = 0x80002000u, END = 0x80002C00u; u32 to = AT; vector<std::pair<u32, u32>> kept; u32 tells = 0; int n = 0;  // where a Wii has the rest of the list's program
+    auto word = [&](u32 a) -> u32 { return game::be32(&mem[a - game::MEM1]); }; auto set = [&](u32 a, u32 v) { game::put32(&mem[a - game::MEM1], v); }; auto add = [&](u32 v) { set(to, v); to += 4; };
+    auto b = [](u32 from, u32 a, u32 link = 0) { return 0x48000000u | ((a - from) & 0x03FFFFFCu) | link; };
+    auto place = [&](unsigned id, u32 off) -> u32 { if (!id) return off; for (auto& m : modules) if (m.id == id) for (u32 k = 1; k < m.sections; k++) if (m.at[k] & 1) return (m.at[k] & ~1u) + off; return 0; };
+    std::istringstream in(text); string line, kind;
+    while (std::getline(in, line)) {
+        std::istringstream l(line); unsigned id, by; u32 off, f; if (!(l >> kind >> std::dec >> id >> std::hex >> off)) continue; const u32 a = place(id, off); if (!a || to + 0x100 > END) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
+        if (kind == "off") { set(a, 0x4E800020u); continue; } if (kind == "given") { tells = a; continue; }
+        if (!(l >> std::dec >> by >> std::hex >> f) || !(f = place(by, f))) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
+        const u32 was = word(a); entries.insert(f); n++;
+        if (was >> 26 == 18 || was >> 26 == 16) { if (kind != "instead") { fprintf(stderr, "plugins: a jump at %08x\n", a); return false; } }
+        if (kind == "instead") { set(a, b(a, f)); continue; }
+        if (kind == "keep") { kept.push_back({f, to}); entries.insert(to); add(was); add(b(to, a + 4)); set(a, b(a, f)); continue; }
+        set(a, b(a, to)); add(was);
+        const u32 hi = (f + 0x8000) >> 16;
+        for (u32 v : {0x9421FF70u, 0x90010008u, 0xBC61000Cu, 0x7C0802A6u, 0x90010094u, 0x7D800026u, 0x91810084u, 0x3D800000u | hi, 0x818C0000u | (f & 0xFFFF), 0x2C0C0000u, 0x41820010u, 0x81810030u}) add(v);  // nothing there yet: the plugin has not been read
+        add(b(to, f, 1)); add(0x60000000u);
+        for (u32 v : {0x81810084u, 0x7D8FF120u, 0x80010094u, 0x7C0803A6u, 0x80010008u, 0xB861000Cu, 0x38210090u}) add(v);
+        add(b(to, a + 4));
+    }
+    if (tells) { set(tells, b(tells, to)); add(0x2C050000u); add(0x4D820020u); for (auto& k : kept) { add(0x3CE00000u | k.first >> 16); add(0x60E70000u | (k.first & 0xFFFF)); add(0x7C072040u); add(0x40820010u); add(0x3C000000u | k.second >> 16); add(0x60000000u | (k.second & 0xFFFF)); add(0x90050000u); } add(0x4E800020u); }
+    if (im.codes == int(sizeof im.code / sizeof *im.code)) return false;
+    im.code[im.codes++] = {AT, to}; laid.push_back({AT, to}); entries.insert(AT); printf("%d places where plugins come in, %u bytes at %08X\n", n, to - AT, AT); return true;
 }

@@ -1,0 +1,121 @@
+// The pack's memory card. The game reads one through a file system of its own (the FA... functions, 803EBE20 on), and that
+// through a driver for the Wii's slot. Here those functions are ours, over the folder "pack" beside the program. A card does
+// not tell large letters from small ones, a PS3's disk does: so every name is looked up in a list made at the start, which
+// also answers at once what is not there, and the game asks that for every file it opens.
+#include "ps3_runtime.h"
+#include <algorithm>
+#include <cstdio>
+#include <dirent.h>
+#include <map>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#define CARD PS3_USRDIR "/pack"
+extern "C" void dirty_mark(uint32_t, uint32_t);
+namespace {
+struct Entry { std::string name; uint32_t size; bool folder; };  // name: as on the disk, from the card's root
+std::map<std::string, Entry> s_card;                               // by its name in small letters
+struct Open { FILE* f = nullptr; std::string key; bool writes = false; } s_open[32];
+struct Search { std::vector<std::string> names; size_t next = 0; }; std::map<uint32_t, Search> s_search;
+uint32_t s_error; uint64_t s_bytes, s_time; unsigned s_reads;
+constexpr uint32_t HANDLE = 0x7A000000u;
+
+std::string text(uint32_t a) { return inRam(a, 1) ? std::string(reinterpret_cast<const char*>(ram(a)), strnlen(reinterpret_cast<const char*>(ram(a)), 512)) : std::string(); }
+// "A:/x//y/" is "/x/y"
+std::string clean(std::string p) {
+    if (p.size() > 1 && p[1] == ':') p.erase(0, 2);
+    std::string o; for (char c : p) { if (c == '\\') c = '/'; if (c == '/' && !o.empty() && o.back() == '/') continue; if (o.empty() && c != '/') o = "/"; o += c; }
+    while (o.size() > 1 && o.back() == '/') o.pop_back(); return o;
+}
+std::string key(std::string p) { for (char& c : p) if (c >= 'A' && c <= 'Z') c = char(c + 32); return p; }
+// Where a new one goes: beside what is there already
+std::string placed(const std::string& p) {
+    const size_t q = p.rfind('/'); if (q == std::string::npos || !q) return p;
+    const auto d = s_card.find(key(p.substr(0, q))); return (d == s_card.end() ? p.substr(0, q) : d->second.name) + p.substr(q);
+}
+void look(const std::string& at_) {
+    std::vector<std::string> in; DIR* d = opendir((CARD + at_).c_str()); if (!d) return;
+    while (dirent* e = readdir(d)) if (e->d_name[0] != '.') in.push_back(e->d_name);
+    closedir(d);
+    for (auto& n : in) { const std::string p = at_ + "/" + n; struct stat st; if (stat((CARD + p).c_str(), &st)) continue; const bool dir = S_ISDIR(st.st_mode); s_card[key(p)] = {p, uint32_t(st.st_size), dir}; if (dir) look(p); }
+}
+int32_t fails(uint32_t e) { s_error = e; return -1; }
+Open* open_(uint32_t h) { return h > HANDLE && h <= HANDLE + 32 && s_open[h - HANDLE - 1].f ? &s_open[h - HANDLE - 1] : nullptr; }
+int32_t search(uint32_t dta) {
+    auto s = s_search.find(dta); if (s == s_search.end()) return fails(2);
+    if (s->second.next >= s->second.names.size()) { s_search.erase(s); return fails(2); }
+    const Entry& e = s_card[s->second.names[s->second.next++]]; const std::string n = e.name.substr(e.name.rfind('/') + 1);
+    at<uint8_t>(dta + 557) = 0; std::memcpy(ram(dta + 570), n.c_str(), std::min<size_t>(n.size() + 1, 256)); at<uint8_t>(dta + 570 + 255) = 0; s_error = 0; return 0;
+}
+bool like(const char* n, const char* m) { for (; *m; m++, n++) { if (*m == '*') { while (*m == '*') m++; if (!*m) return true; for (; *n; n++) if (like(n, m)) return true; return false; } if (!*n || (*m != '?' && *m != *n)) return false; } return !*n; }
+}
+void pack_card_start() {
+    const uint64_t t = ticks(); look(""); unsigned files = 0; for (auto& e : s_card) files += !e.second.folder;
+    ps3_log("[card] %u files, listed in %.2f s\n", files, double(ticks() - t) / double(TICKS));
+}
+// A file by the end of its name, wherever on the card
+FILE* pack_card_file(const char* name) {
+    const size_t n = std::strlen(name); for (auto& e : s_card) if (!e.second.folder && e.first.size() >= n && !e.first.compare(e.first.size() - n, n, name)) return fopen((CARD + e.second.name).c_str(), "rb");
+    return nullptr;
+}
+GAME_FUNCTION(0x803EC154, CardStart) { c.gpr[3] = 0; return false; }
+GAME_FUNCTION(0x803EBFCC, CardSetUp) { c.gpr[3] = 0; return false; }
+GAME_FUNCTION(0x803EC094, CardThere) { c.gpr[3] = 1; return false; }
+GAME_FUNCTION(0x803EC0F8, CardMount) { c.gpr[3] = 0; return false; }
+GAME_FUNCTION(0x803EC22C, CardLetGo) { c.gpr[3] = 0; return false; }
+GAME_FUNCTION(0x803EBE4C, CardError) { c.gpr[3] = s_error; return false; }
+GAME_FUNCTION(0x803EBEB8, CardOpen) {
+    const std::string p = clean(text(c.gpr[3])), k = key(p), mode = text(c.gpr[4]); const bool writes = mode.find_first_of("wa+") != std::string::npos; c.gpr[3] = 0;
+    auto e = s_card.find(k); if (e != s_card.end() && e->second.folder) { s_error = 2; return false; }
+    if (e == s_card.end() && (mode.empty() || mode[0] == 'r')) { s_error = 2; return false; }
+    for (uint32_t i = 0; i < 32; i++) if (!s_open[i].f) {
+        const std::string name = e == s_card.end() ? placed(p) : e->second.name; FILE* f = fopen((CARD + name).c_str(), mode[0] == 'w' ? (mode.find('+') != std::string::npos ? "w+b" : "wb") : mode[0] == 'a' ? "ab" : writes ? "r+b" : "rb");
+        if (!f) { ps3_log("[card] cannot open %s\n", name.c_str()); s_error = 2; return false; }
+        setvbuf(f, nullptr, _IONBF, 0); if (e == s_card.end()) s_card[k] = {name, 0, false};
+        s_open[i] = {f, k, writes}; c.gpr[3] = HANDLE + 1 + i; s_error = 0;
+        static unsigned said; if (said++ < 400) ps3_log("[card] %s s: %s\n", ps3_seconds(), name.c_str());
+        return false;
+    }
+    ps3_log("[card] too many open files\n"); s_error = 24; return false;
+}
+GAME_FUNCTION(0x803EBE8C, CardClose) {
+    Open* o = open_(c.gpr[3]); if (!o) { c.gpr[3] = fails(9); return false; }
+    if (o->writes) { fseek(o->f, 0, SEEK_END); s_card[o->key].size = uint32_t(ftell(o->f)); }
+    fclose(o->f); *o = {}; c.gpr[3] = 0; return false;
+}
+GAME_FUNCTION(0x803EBEE4, CardRead) {
+    const uint32_t to = c.gpr[3], size = c.gpr[4], count = c.gpr[5]; Open* o = open_(c.gpr[6]); const uint64_t n = uint64_t(size) * count; c.gpr[3] = 0;
+    if (!o || !n || n > 0x4000000u || !inRam(to, uint32_t(n))) { if (n) { s_error = 9; ps3_log("[card] a read that cannot be: %08x, %u times %u\n", unsigned(to), unsigned(size), unsigned(count)); } return false; }
+    const uint64_t t = ticks(); const size_t got = fread(ram(to), 1, size_t(n), o->f); dirty_mark(to, uint32_t(got)); pack_was_read(to, uint32_t(got));
+    const uint64_t took = ticks() - t; s_time += took; s_bytes += got; if (++s_reads % 500 == 0) ps3_log("[card] %u reads, %llu KB, %.2f ms each\n", s_reads, (unsigned long long)(s_bytes >> 10), double(s_time) / s_reads / 79800.0);
+    c.gpr[3] = uint32_t(got / size); return false;
+}
+GAME_FUNCTION(0x803EBF98, CardWrite) {
+    const uint32_t from = c.gpr[3], size = c.gpr[4], count = c.gpr[5]; Open* o = open_(c.gpr[6]); const uint64_t n = uint64_t(size) * count; c.gpr[3] = 0;
+    if (!o || !n || !inRam(from, uint32_t(n))) return false;
+    c.gpr[3] = uint32_t(fwrite(ram(from), 1, size_t(n), o->f) / size); return false;
+}
+GAME_FUNCTION(0x803EBEE8, CardSeek) { Open* o = open_(c.gpr[3]); c.gpr[3] = o && !fseek(o->f, long(int32_t(c.gpr[4])), int(c.gpr[5])) ? 0 : fails(22); return false; }
+GAME_FUNCTION(0x803EBF6C, CardStat) {
+    auto e = s_card.find(key(clean(text(c.gpr[3])))); if (e == s_card.end()) { c.gpr[3] = fails(2); return false; }
+    at(c.gpr[4]) = e->second.size; c.gpr[3] = 0; s_error = 0; return false;
+}
+GAME_FUNCTION(0x803EBF14, CardFirst) {
+    const std::string p = key(clean(text(c.gpr[3]))); const uint32_t dta = c.gpr[5]; const size_t q = p.rfind('/'); std::string in = p.substr(0, q + 1), m = p.substr(q + 1); if (m == "*.*") m = "*";
+    Search s; for (auto e = s_card.lower_bound(in); e != s_card.end() && !e->first.compare(0, in.size(), in); ++e) if (!e->second.folder && e->first.find('/', in.size()) == std::string::npos && like(e->first.c_str() + in.size(), m.c_str())) s.names.push_back(e->first);
+    s_search[dta] = std::move(s); c.gpr[3] = search(dta); return false;
+}
+GAME_FUNCTION(0x803EBF40, CardNext) { c.gpr[3] = search(c.gpr[3]); return false; }
+GAME_FUNCTION(0x803EC0CC, CardMakeFolder) {
+    const std::string p = clean(text(c.gpr[3])), k = key(p); if (s_card.count(k)) { c.gpr[3] = fails(17); return false; }
+    const std::string n = placed(p); if (mkdir((CARD + n).c_str(), 0777)) { c.gpr[3] = fails(2); return false; }
+    s_card[k] = {n, 0, true}; c.gpr[3] = 0; return false;
+}
+GAME_FUNCTION(0x803EC200, CardRemove) {
+    auto e = s_card.find(key(clean(text(c.gpr[3])))); if (e == s_card.end() || e->second.folder || unlink((CARD + e->second.name).c_str())) { c.gpr[3] = fails(2); return false; }
+    s_card.erase(e); c.gpr[3] = 0; return false;
+}
+GAME_FUNCTION(0x803EC128, CardOpenFolder) { auto e = s_card.find(key(clean(text(c.gpr[3])))); const bool is = e != s_card.end() && e->second.folder; if (!is) s_error = 2; c.gpr[3] = is ? HANDLE + 0x100 : 0; return false; }
+GAME_FUNCTION(0x803EBE20, CardCloseFolder) { c.gpr[3] = 0; return false; }

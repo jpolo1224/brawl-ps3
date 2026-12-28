@@ -27,7 +27,7 @@ constexpr uint32_t FIFO_SIZE = 1u << 20;
 alignas(128) uint8_t s_fifo[FIFO_SIZE];
 struct Tables { uint32_t hles, traps, places, slots; const uint32_t *hle, *trap, *place, *slot; } T;
 std::vector<const NativeFunction*> s_hle;
-std::vector<game::Module> s_modules;
+std::vector<game::Module> s_modules; const uint32_t* s_rest;
 uint32_t s_gqr[8];  // addresses of the quantization registers in the shared block
 uint32_t entry(void (*f)()) { return uint32_t(**reinterpret_cast<uint64_t**>(&f)); }
 void readTables() {
@@ -40,8 +40,10 @@ void readTables() {
         std::memcpy(e.name, m, 28); m += 7; e.id = m[0]; e.image = m[1]; e.bss = m[2]; e.bss_size = m[3]; e.fixed = m[4]; e.sum = m[5]; e.sections = m[6]; m += 7;
         std::memcpy(e.at, m, sizeof e.at); m += 24; e.stays = *m++ != 0;
     }
+    s_rest = m;
 }
 }
+const uint32_t* ps3_tables_rest() { return s_rest; }
 uint64_t ticks() { uint64_t t; do __asm__ volatile("mftb %0" : "=r"(t)); while (!(t & 0xFFFFFFFFu)); return t; }
 static uint64_t s_begun;
 const char* ps3_seconds() { static char b[4][16]; static unsigned n; char* r = b[n++ & 3]; snprintf(r, 16, "%.2f", double(ticks() - s_begun) / double(TICKS)); return r; }

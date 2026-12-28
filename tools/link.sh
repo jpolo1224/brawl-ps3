@@ -5,6 +5,7 @@ set -e
 R=$(cd "$(dirname "$0")/.." && pwd); I=$1; DISC=${2:-$R/disc/$(ls "$R/disc" | head -1)}; B=$R/tools-local/ppu/bin/powerpc64-ps3-elf; O=$R/out/link; L=$O/toolkit/lib
 rm -rf "$O"; mkdir -p "$O/o" "$O/toolkit"
 for a in "$I"/objs-*/objs.tgz; do tar xzf "$a" -C "$O/o"; done
+[ -n "$PACK" ] || rm -f "$O"/o/src_pack_*.o  # PACK=1: the program for a pack (LIFT_... say which, tools/lift/lift.cpp)
 tar xzf "$I/toolkit/toolkit.tgz" -C "$O/toolkit"; cp "$I"/toolkit/more/*.o "$L/"
 for f in "$O"/o/*.o; do "$B-objcopy" -O binary -j .hle_list "$f" "$O/one.bin" 2>/dev/null && [ -s "$O/one.bin" ] && cat "$O/one.bin"; rm -f "$O/one.bin"; done > "$O/hle.bin"
 echo "$(($(stat -f %z "$O/hle.bin") / 4)) functions of ours"

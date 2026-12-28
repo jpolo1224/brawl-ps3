@@ -18,9 +18,9 @@ struct Module {
     uint32_t sections, at[24];  // where each lies; the lowest bit: code
     bool stays;                 // one of the seven
 };
-constexpr int MODULES = 128;
+constexpr int MODULES = 224;
 struct Stays { const char* name; uint32_t image, bss; };
-// USA, revisions 1 and 2, with a Wii's own memory limits (the addresses: EmissaryRecomp, projects/brawl/tools/build_modules.py)
+// USA, revisions 1 and 2, with a Wii's own memory limits (the addresses: EmissaryRecomp)
 constexpr Stays STAYS[] = {{"sora_menu_name", 0x80673FA0u, 0x80680AA0u}, {"sora_menu_sel_char_access", 0x80680C40u, 0x80682720u}, {"sora_menu_sel_char", 0x80682800u, 0x806A3960u},
     {"sora_menu_rule", 0x806A3A60u, 0x806B07E0u}, {"sora_menu_sel_stage", 0x806B08C0u, 0x806BB380u}, {"sora_scene", 0x806BB480u, 0x80708C40u}, {"sora_melee", 0x8070A940u, 0x80B84DC0u}};
 // Where a branch leads. The image is larger than the 32 MB one reaches, but smaller than the 64 MB its 26 bits can tell
@@ -83,7 +83,7 @@ constexpr Ahead AHEAD[] = {{0, 0, 0, 0, false, 0, 0}};
 struct Image {
     uint8_t* mem;          // stands for MEM1
 #ifdef __PPU__
-    Range code[320]; int codes = 0;
+    Range code[512]; int codes = 0;
 #else
     Range code[8192]; int codes = 0;   // a mod's hooks are a piece each (tools/lift/codes.cpp)
 #endif
@@ -100,7 +100,7 @@ inline void put16(uint8_t* p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
 bool load_dol(Image& im, const uint8_t* dol, size_t n);
 bool describe(Module& m, const char* name, const uint8_t* file, size_t n);  // what the file says of itself
 bool give_homes(Module* m, int count);                                     // sorts them by number and settles where each goes
-const Module* find(const Module* all, int count, uint32_t id);
+const Module* find(const Module* all, int count, uint32_t id, uint32_t sum = 0);  // sum 0: the first of that number
 uint32_t file_sum(const uint8_t* file, uint32_t fixed);
 // Puts a module together in its home.
 struct File { const uint8_t* at; size_t size; };  // size 0: in the game's memory, where its tables may lie elsewhere

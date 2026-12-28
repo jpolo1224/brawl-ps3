@@ -31,27 +31,37 @@ bool Lift::load(const string& disc) {
     mem.assign(game::IMAGE_END - game::MEM1, 0); im.mem = mem.data(); im.user = this;
     im.pointer = [](void* u, u32, u32 v) { if (!(v & 3)) ((Lift*)u)->entries.insert(v); };
     auto dol = rd(disc + "/sys/main.dol"); vector<vector<uint8_t>> files; vector<string> names; error_code e;
-    for (auto& f : filesystem::directory_iterator(disc + "/files/module", e)) if (f.path().extension() == ".rel") names.push_back(f.path().stem().string());
-    sort(names.begin(), names.end()); modules.resize(names.size());
+    // LIFT_MODULES=<folder>: a pack's own modules; those of a name on the disc stand in for it
+    map<string, string> found; const char* pack = getenv("LIFT_MODULES");
+    for (const string& d : {disc + "/files/module", string(pack ? pack : "")}) if (!d.empty()) for (auto& f : filesystem::directory_iterator(d, e)) if (f.path().extension() == ".rel") { string n = f.path().stem().string(); if (pack) for (char& c : n) c = char(tolower(c)); found[n] = f.path().string(); }
+    for (auto& f : found) names.push_back(f.first);
+    modules.resize(names.size());
     if (names.empty() || names.size() > size_t(game::MODULES)) { fprintf(stderr, "%zu modules in files/module\n", names.size()); return false; }
-    map<uint32_t, const vector<uint8_t>*> by; files.reserve(names.size());
+    map<string, const vector<uint8_t>*> by; files.reserve(names.size());
     for (size_t i = 0; i < names.size(); i++) {
-        files.push_back(rd(disc + "/files/module/" + names[i] + ".rel"));
+        files.push_back(rd(found[names[i]])); if (names[i].size() >= sizeof modules[i].name) names[i].resize(sizeof modules[i].name - 1);
         if (!game::describe(modules[i], names[i].c_str(), files[i].data(), files[i].size())) { fprintf(stderr, "%s.rel is not as expected\n", names[i].c_str()); return false; }
-        by[modules[i].id] = &files[i];
+        if (!by.insert({names[i], &files[i]}).second) { fprintf(stderr, "%s: two of that name\n", names[i].c_str()); return false; }
     }
     if (!game::give_homes(modules.data(), int(modules.size()))) { fprintf(stderr, "no room for the modules\n"); return false; }
     if (!game::load_dol(im, dol.data(), dol.size())) { fprintf(stderr, "%s\n", im.error); return false; }
     for (auto& m : modules) {
-        const auto& f = *by[m.id];
+        const auto& f = *by[m.name];
         if (!game::link(im, modules.data(), int(modules.size()), m, {f.data(), f.size()})) { fprintf(stderr, "%s: %s\n", m.name, im.error); return false; }
         for (uint32_t k = 1; k < m.sections; k++) if (m.at[k] & 1) { if (im.codes == sizeof im.code / sizeof *im.code) { fprintf(stderr, "too many pieces of code\n"); return false; } const uint32_t at = m.at[k] & ~1u; im.code[im.codes++] = {at, at + game::be32(&f[game::be32(&f[0x10]) + 8 * k + 4])}; }
         if (m.bss_size) im.bss[im.bsses++] = {m.bss, m.bss + m.bss_size};
         // entered from outside: what it runs first and last, and where calls to what is not there go
         for (int k = 0; k < 3; k++) if (const uint8_t sec = f[0x30 + k]) entries.insert((m.at[sec] & ~1u) + game::be32(&f[0x34 + 4 * k]));
     }
-    // LIFT_CODES=<.gct>[@address-end]: a mod's patches; where its list lies is said in its gc.txt
-    if (const char* name = getenv("LIFT_CODES")) { string f = name; u32 from = 0x80550000u, to = 0x80566000u; if (const size_t q = f.find('@'); q != string::npos) { if (sscanf(f.c_str() + q, "@%x-%x", &from, &to) != 2) return false; f.resize(q); } if (!codes(rd(f), from, to - from)) return false; }
+    // LIFT_POKES (codes.cpp) and LIFT_CODES=<.gct>[@address-end][;another]: a mod's patches; where its lists lie is said in its gc.txt
+    if (const char* p = getenv("LIFT_POKES")) if (!pokes(p)) { fprintf(stderr, "LIFT_POKES is not understood\n"); return false; }
+    if (const char* name = getenv("LIFT_CODES")) {
+        vector<CodeList> lists; string all = name;
+        for (size_t p = 0; p < all.size();) { size_t e = all.find(';', p); if (e == string::npos) e = all.size(); string f = all.substr(p, e - p); p = e + 1;
+            u32 from = 0x80550000u, to = 0x80566000u; if (const size_t q = f.find('@'); q != string::npos) { if (sscanf(f.c_str() + q, "@%x-%x", &from, &to) != 2) return false; f.resize(q); } lists.push_back({rd(f), from, to}); }
+        if (!codes(lists)) return false;
+        if (const char* f = getenv("LIFT_PLUGINS")) { const auto t = rd(f); if (!plugins(string(t.begin(), t.end()))) return false; }
+    }
     sort(im.code, im.code + im.codes, [](const game::Range& a, const game::Range& b) { return a.from < b.from; });
     // what is asked for ahead: tools/lift/ahead.h, or for a test LIFT_AHEAD=<file with "place distance" lines>
     if (const char* name = getenv("LIFT_AHEAD")) { if (FILE* f = fopen(name, "r")) { char s[200]; unsigned p; int d; while (fgets(s, sizeof s, f)) if (sscanf(s, "%x %d", &p, &d) == 2) ahead[p].push_back(d); fclose(f); } }
@@ -546,7 +556,7 @@ void Lift::run() {
             else if (i.a == 13) { int d = i.imm + SDA_OFF; if (d < -32768) { E(Df(15, 2, 13, -1)); E(Df(14, i.d, 2, d + 65536)); } else E(Df(14, i.d, 13, d)); setv(i.d, game::SDA + i.imm, true); }
             else { bool c = isclean(i.a), kn = s.known >> i.a & 1; u32 v = s.val[i.a] + i.imm; E(w); if (kn) setv(i.d, v, c); else set(i.d, c); }
             break;
-        case 15:
+        case 15: if (auto q = callers.find(pc); q != callers.end()) { if (emit) buf.push_back({w & 0xFFFF0000u, q->second, 5}); set(i.d, true, true); break; }
             if (i.d == 2 || i.d == 13) { note("base register kept"); break; }
             uses2(i.a);
             if (!i.a && u32(i.imm) << 16 == game::WII_LOCKED_CACHE) { bool uses = false; for (auto& u : game::LOCKED_CACHE_USERS) uses |= pc >= u.from && pc < u.to; if (uses) { E(Df(15, i.d, 0, int(game::LOCKED_CACHE >> 16) - 0x10000)); setv(i.d, game::LOCKED_CACHE, false); note("locked cache"); break; } }
@@ -568,7 +578,7 @@ void Lift::run() {
         case 20: if (i.rc) { E(w & ~1u); E(test(i.a)); } else E(w); set(i.a, false); break;
         case 21: case 23: { unsigned mb = i.c, me = w >> 1 & 31; uses2(i.d); if (i.d == 2) bad("r2 rotated");
             { { const bool kn = i.op == 21 && s.known >> i.d & 1; const u32 v0 = s.val[i.d], ro = i.b ? v0 << i.b | v0 >> (32 - i.b) : v0, m = mb <= me ? (~0u >> mb) & (~0u << (31 - me)) : (~0u >> mb) | (~0u << (31 - me)); E(w & ~1u); set(i.a, mb <= me, mb <= me); if (kn) { s.known |= 1u << i.a; s.val[i.a] = ro & m; } if (i.rc) E(test(i.a)); } } break; }
-        case 24: case 25: case 26: case 27: { bool c = isclean(i.d), kn = s.known >> i.d & 1; u32 im16 = w & 0xFFFF, v = s.val[i.d];
+        case 24: case 25: case 26: case 27: { if (auto q = callers.find(pc); q != callers.end()) { if (emit) buf.push_back({w & 0xFFFF0000u, q->second, 6}); set(i.a, true, true); note("compared with who has called"); break; } bool c = isclean(i.d), kn = s.known >> i.d & 1; u32 im16 = w & 0xFFFF, v = s.val[i.d];
             if (i.a == 2 || i.a == 13) { note("base register kept"); break; }
             if (w == 0x60000000u) { E(w); break; }
             if (i.d == 2) bad("r2 in a calculation");
@@ -746,7 +756,7 @@ void Lift::run() {
             case 83: E(Df(32, i.d, 13, ctx::MSR)); set(i.d, true); break;
             case 146: E(Df(36, i.d, 13, ctx::MSR)); break;
             case 371: E(w); if (((w >> 16 & 31) | (w >> 6 & 0x3E0)) == 269) { E(Df(32, 2, 13, ctx::DATE)); E(Xf(31, i.d, i.d, 2, 266)); } set(i.d, true); note("clock"); break;
-            case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
+            case 339: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (auto t = tables.find(pc); n == 8 && t != tables.end()) { E(Df(15, i.d, 0, int(t->second >> 16))); E(0x60000000u | i.d << 21 | i.d << 16 | (t->second & 0xFFFF)); set(i.d, false, true); note("table behind a call"); break; } if (n == 1 || n == 8 || n == 9) { E(w); set(i.d, true, true); } else { E(Df(32, i.d, 13, sprslot(n))); set(i.d, true, true); note("special register"); } break; }
             case 467: { int n = (w >> 16 & 31) | (w >> 6 & 0x3E0); if (n == 1) E(w); else if (n == 22) trap("the timer"); else if (n == 9 && k + 1 < N && !ins[k + 1].leader && ins[k + 1].at == pc + 4 && (ins[k + 1].w == 0x4E800421u || ins[k + 1].w == 0x4E800420u)) {
                     // right before a jump to there: looked up at once
                     int f = i.d; if (!sure(f)) { E(clr(2, f)); f = 2; } E(Df(32, 2, f, 0)); E(mts(2, 9)); note("jump looked up");
@@ -1047,6 +1057,9 @@ void Lift::run() {
             for (int q = 0; q < n.n; q++) {
                 const Op& o = ops[n.first + q]; const u32 here = u32(out.size()) * 4; const int of = by[n.first + q];
                 if (!o.kind) put(o.w, of);
+                else if (o.kind >= 5) {  // where the call before that place leaves the way back
+                    const Ins& c = ins[at(o.to - 4)]; int links = 0; for (int z = 0; z < c.n; z++) { const Op& l = ops[c.first + z]; const u32 op = l.w >> 26; links += (op == 18 || op == 16 || (op == 19 && (l.w >> 1 & 0x3FF) != 150)) && l.w & 1; } const Op& e = ops[c.first + c.n - 1]; if (links != 1 || !(e.w & 1) || c.wide) bad("a call with more than one way back");
+                    const u32 a = CODE_AT + c.host + 4 * c.n; put(o.w | (o.kind == 5 ? a >> 16 : a & 0xFFFF), of); }
                 else if (o.kind >= 3) { const u32 a = CODE_AT + ins[at(o.to)].host; put(o.w | (o.kind == 3 ? a >> 16 : a & 0xFFFF), of); }
                 else if (o.kind == 1) put(o.w | jump(here, at(o.to)), of);
                 else if (!n.wide) { put(o.w | ((far[n.first + q] ? stubAt[n.first + q] : ins[at(o.to)].host) - here & 0xFFFCu), of); if (far[n.first + q]) count["branch by way of a jump"]++; }

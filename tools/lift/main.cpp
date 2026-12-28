@@ -38,7 +38,7 @@ int main(int c, char** v) {
     { FILE* f = fopen((std::string(v[2]) + "/inside.txt").c_str(), "w"); for (uint32_t a : inside) if (!l.entries.count(a)) fprintf(f, "%08X\n", a); fclose(f); }
     printf("%zu instructions, %.2f MB -> %zu, %.2f MB (x%.3f); %zu entries, %zu traps, %zu special registers\n", l.ins.size(), l.ins.size() * 4 / 1e6, l.out.size(), l.out.size() * 4 / 1e6, double(l.out.size()) / l.ins.size(), l.entries.size(), l.traps.size(), l.spr.size());
     for (auto& e : l.count) printf("%8d %s\n", e.second, e.first.c_str());
-    for (auto& e : l.odd) { printf("%s:", e.first.c_str()); for (size_t i = 0; i < e.second.size() && i < 8; i++) printf(" %08X", e.second[i]); puts(""); }
+    for (auto& e : l.odd) { printf("%s:", e.first.c_str()); for (size_t i = 0; i < e.second.size() && i < (getenv("LIFT_CODES_ALL") ? 400u : 8u); i++) printf(" %08X", e.second[i]); puts(""); }
     std::string o = std::string(v[2]) + "/code.bin"; FILE* f = fopen(o.c_str(), "wb"); for (uint32_t w : l.out) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
     // tables.bin: counts, then the replaced functions, the trapped instructions, and where every place that can be jumped to went
     printf("hardware addresses kept in variables:"); for (uint32_t e : l.keeps) printf(" %08X", e); puts("");
@@ -53,6 +53,9 @@ int main(int c, char** v) {
     // and the modules: what ps3/src/modules.cpp has to know of each before the game reads it
     t.push_back(uint32_t(l.modules.size()));
     for (auto& m : l.modules) { static_assert(sizeof m.name == 28); for (int k = 0; k < 28; k += 4) t.push_back(game::be32(reinterpret_cast<const uint8_t*>(m.name) + k)); for (uint32_t w : {m.id, m.image, m.bss, m.bss_size, m.fixed, m.sum, m.sections}) t.push_back(w); t.insert(t.end(), m.at, m.at + 24); t.push_back(m.stays); }
+    // a pack's lists (ps3/src/pack_codes.cpp): the pieces of code they lay into the game's memory, and where all code lies
+    if (!l.laid.empty()) { std::vector<game::Range> all; for (int k = 0; k < l.im.codes; k++) if (all.empty() || all.back().to != l.im.code[k].from) all.push_back(l.im.code[k]); else all.back().to = l.im.code[k].to;
+        for (auto* r : {&l.laid, &all}) { t.push_back(uint32_t(r->size())); for (auto& e : *r) { t.push_back(e.from); t.push_back(e.to); } } }
     f = fopen((std::string(v[2]) + "/tables.bin").c_str(), "wb"); for (uint32_t w : t) { uint8_t b[4]; game::put32(b, w); fwrite(b, 1, 4, f); } fclose(f);
     // for tests: where each instruction of the game went
     f = fopen((std::string(v[2]) + "/map.bin").c_str(), "wb"); for (auto& i : l.ins) { uint8_t b[8]; game::put32(b, i.at); game::put32(b + 4, i.host | uint32_t(i.leader)); /* the last bit: a block begins */ fwrite(b, 1, 8, f); } fclose(f);

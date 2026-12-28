@@ -42,10 +42,10 @@ bool describe(Module& m, const char* name, const uint8_t* r, size_t n) {
 }
 
 bool give_homes(Module* m, int count) {
-    std::sort(m, m + count, [](const Module& a, const Module& b) { return a.id < b.id; });
+    std::sort(m, m + count, [](const Module& a, const Module& b) { return a.id != b.id ? a.id < b.id : strcmp(a.name, b.name) < 0; });
     uint32_t next = HOMES;
     for (int i = 0; i < count; i++) {
-        if (i && m[i].id == m[i - 1].id) return false;
+        if (i && m[i].id == m[i - 1].id && m[i].sum == m[i - 1].sum) return false;  // a pack's stages may share a number: the sum tells them apart
         for (auto& s : STAYS) if (!strcmp(s.name, m[i].name)) { m[i].stays = true; m[i].image = s.image; m[i].bss = s.bss; if (m[i].fixed > s.bss - s.image) return false; }
         if (!m[i].stays) {
             m[i].image = next; m[i].bss = (next + m[i].fixed + 31) & ~31u; next = (m[i].bss + m[i].bss_size + 31) & ~31u;
@@ -56,10 +56,11 @@ bool give_homes(Module* m, int count) {
     return true;
 }
 
-const Module* find(const Module* all, int count, uint32_t id) {
+const Module* find(const Module* all, int count, uint32_t id, uint32_t sum) {
     int a = 0, b = count;
     while (a < b) { const int k = (a + b) / 2; if (all[k].id < id) a = k + 1; else b = k; }
-    return a < count && all[a].id == id ? &all[a] : nullptr;
+    for (; a < count && all[a].id == id; a++) if (!sum || all[a].sum == sum) return &all[a];
+    return nullptr;
 }
 
 bool link(Image& im, const Module* all, int count, const Module& m, File f) {
@@ -75,7 +76,7 @@ bool link(Image& im, const Module* all, int count, const Module& m, File f) {
     for (uint32_t k = 0; k + 8 <= imps; k += 8) {
         if (!fits(imp + k, 8)) return bad("bad module");
         const uint32_t id = be32(from_file(imp + k)); uint32_t p = be32(from_file(imp + k + 4)), at = 0;
-        const Module* from = id ? find(all, count, id) : nullptr;
+        const Module* from = id == m.id ? &m : id ? find(all, count, id) : nullptr;
         if (id && !from) return bad("a module needs an unknown one");
         for (;; p += 8) {
             if (!fits(p, 8)) return bad("bad relocations");
@@ -93,6 +94,7 @@ bool link(Image& im, const Module* all, int count, const Module& m, File f) {
                 case 5: put16(w, target >> 16); break;
                 case 6: put16(w, (target + 0x8000) >> 16); if (im.pointer) im.pointer(im.user, at & ~3u, target); break;
                 case 10: put32(w, (be32(w) & 0xFC000003u) | ((target - at) & 0x03FFFFFCu)); break;  // see branch()
+                case 11: if (target - at + 0x8000u > 0xFFFFu) return bad("a short branch that leads too far"); put32(w, (be32(w) & 0xFFFF0003u) | ((target - at) & 0xFFFCu)); break;
                 default: return bad("unknown relocation");
             }
         }
