@@ -121,3 +121,9 @@ GAME_FUNCTION(0x803EC200, CardRemove) {
 }
 GAME_FUNCTION(0x803EC128, CardOpenFolder) { auto e = s_card.find(key(clean(text(c.gpr[3])))); const bool is = e != s_card.end() && e->second.folder; if (!is) s_error = 2; c.gpr[3] = is ? SIZES + 0x80 : 0; return false; }
 GAME_FUNCTION(0x803EBE20, CardCloseFolder) { c.gpr[3] = 0; return false; }
+GAME_FUNCTION(0x8018F340, ProbeMaterial) {
+    const uint32_t s = c.gpr[3], i = c.gpr[4], p = at(s), d = p ? at(p + 40) : 0, e = d ? at(p + d + 16 * (i + 1) + 20) : 0; const uint32_t r = e ? p + d + e : 0;
+    if (!r) { static unsigned n; if (n++ < 40) { ps3_log("[probe] none: %08x number %x, row at %x, entry %x; stack %08x %08x\n", unsigned(p), unsigned(i), unsigned(d), unsigned(e), unsigned(at(c.gpr[1])), unsigned(at(at(c.gpr[1]) + 4)));
+        for (uint32_t k = 0; k < 64; k += 16) ps3_log("[probe] %08x: %08x %08x %08x %08x\n", unsigned(p + k), unsigned(at(p + k)), unsigned(at(p + k + 4)), unsigned(at(p + k + 8)), unsigned(at(p + k + 12))); } }
+    c.gpr[3] = r; return false;
+}
