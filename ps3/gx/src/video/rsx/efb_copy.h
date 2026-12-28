@@ -38,7 +38,11 @@
 /* Sixteen is generous for what titles actually do -- Mario Kart Wii's busiest
  * screen uses a handful -- and the table is scanned linearly on every texture
  * bind, so a large one would cost more than it stores. */
-#define EFB_COPY_TARGETS 96   /* 16/48 thrashed across menus+race: Mii heads + 12 kart shadows + scene + bloom per frame */
+/* Room for a results screen that keeps every line of its text as a copy of its
+ * own, some hundreds of them. Only as many are looked through as were in use:
+ * g_efb_copy_top is one past the last. */
+extern unsigned g_efb_copy_top;
+#define EFB_COPY_TARGETS 512   /* 16/48 thrashed across menus+race: Mii heads + 12 kart shadows + scene + bloom per frame */
 
 /* Guard words: how the registry notices that the CPU has overwritten a copy
  * destination.

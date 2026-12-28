@@ -163,6 +163,7 @@ static u32 tex_pitch_for(unsigned width)
 }
 
 static TexEntry s_texcache[TEXCACHE_SLOTS];
+static unsigned s_sheets_made;             /* see TileSheet */
 static unsigned efb_surf_let_go(u32 age);
 static unsigned sheets_let_go(u32 age);
 
@@ -1081,7 +1082,7 @@ static EfbSurface s_efb_surf[EFB_COPY_TARGETS];
 static unsigned efb_surf_let_go(u32 age)
 {
     unsigned i, n = 0;
-    for (i = 0; i < EFB_COPY_TARGETS; i++) {
+    for (i = 0; i < g_efb_copy_top; i++) {
         EfbSurface *sf = &s_efb_surf[i];
         EfbCopyTarget *t = efb_copy_entry(i);
         int gone;
@@ -1096,6 +1097,11 @@ static unsigned efb_surf_let_go(u32 age)
         memset(sf, 0, sizeof *sf);
         n++;
     }
+    /* The last ones empty again: fewer to look through (a sheet of tiles
+     * remembers its copies by their number). */
+    if (!s_sheets_made)
+        while (g_efb_copy_top && !s_efb_surf[g_efb_copy_top - 1u].mem && !efb_copy_entry(g_efb_copy_top - 1u)->valid)
+            g_efb_copy_top--;
     return n;
 }
 
@@ -1103,7 +1109,7 @@ static unsigned efb_surf_let_go(u32 age)
 unsigned gx_copies_kb(unsigned *count)
 {
     unsigned i, kb = 0, n = 0;
-    for (i = 0; i < EFB_COPY_TARGETS; i++)
+    for (i = 0; i < g_efb_copy_top; i++)
         if (s_efb_surf[i].mem) { kb += s_efb_surf[i].bytes >> 10; n++; }
     if (count) *count = n;
     return kb;
@@ -1838,9 +1844,10 @@ static TileSheet *sheet_for(gcmContextData *c, const TexEntry *e)
     if (!s) {
         void *m;
         if (s_sheet_full && s_tex_frame - s_sheet_full < 600u) return NULL;
-        for (i = 0; i < EFB_COPY_TARGETS && !any; i++) any = (unsigned)sheet_place(e, efb_copy_entry(i), &x, &y);
+        for (i = 0; i < g_efb_copy_top && !any; i++) any = (unsigned)sheet_place(e, efb_copy_entry(i), &x, &y);
         if (!any) return NULL;
         s = &s_sheet[0];
+        s_sheets_made = 1;
         for (i = 1; i < 4; i++) if (!s_sheet[i].mem || (s->mem && s_sheet[i].used < s->used)) s = &s_sheet[i];
         m = tex_memalign(128, (u32)e->width * e->height * 4u);
         if (!m) { s_sheet_full = s_tex_frame | 1u; return NULL; }
@@ -1858,7 +1865,7 @@ static TileSheet *sheet_for(gcmContextData *c, const TexEntry *e)
             for (q = 0; q < r->n; q++) {
                 if ((s32)(r->at[q] - s->part) <= 0) continue;
                 if (tex_decode_bands(e->fmt, r->addr, e->width, q * r->bh, r->bh, (u8 *)(s->mem + q * r->bh * e->width), e->width * 4u, 1, NULL, 0, 0) != 0) continue;
-                for (i = 0; i < EFB_COPY_TARGETS; i++) {
+                for (i = 0; i < g_efb_copy_top; i++) {
                     const EfbCopyTarget *k = efb_copy_entry(i);
                     if (s->on[i] && sheet_place(e, k, &x, &y) && y < (q + 1u) * r->bh && y + k->height > q * r->bh) s->have[i] = 0;
                 }
@@ -1874,20 +1881,20 @@ static TileSheet *sheet_for(gcmContextData *c, const TexEntry *e)
          * this one's own have begun to arrive. */
         unsigned fresh = 0, old = 0;
         s->swept = s_tex_frame;
-        for (i = 0; i < EFB_COPY_TARGETS; i++) {
+        for (i = 0; i < g_efb_copy_top; i++) {
             const u32 age = s_tex_frame - s_efb_surf[i].frame;
             if (!sheet_place(e, efb_copy_entry(i), &x, &y)) { old += s->on[i]; continue; }
             if (s->on[i] && (x != s->on_x[i] || y != s->on_y[i])) old++;        /* its slot has another tile now */
             fresh += age <= 1u; old += s->on[i] && age > TILE_OLD;
         }
-        for (i = 0; fresh && old && i < EFB_COPY_TARGETS; i++) {
+        for (i = 0; fresh && old && i < g_efb_copy_top; i++) {
             unsigned k;
             const u32 h = (s->on_h[i] + 3u) & ~3u;
             if (!s->on[i] || (s_tex_frame - s_efb_surf[i].frame <= TILE_OLD && sheet_place(e, efb_copy_entry(i), &x, &y) &&
                               x == s->on_x[i] && y == s->on_y[i])) continue;
             s->on[i] = 0;
             if (tex_decode_bands(e->fmt, e->addr, e->width, s->on_y[i], h, (u8 *)(s->mem + (u32)s->on_y[i] * e->width), e->width * 4u, 1, NULL, 0, 0) != 0) continue;
-            for (k = 0; k < EFB_COPY_TARGETS; k++)
+            for (k = 0; k < g_efb_copy_top; k++)
                 if (s->on[k] && s->on_y[k] < s->on_y[i] + h && s->on_y[k] + s->on_h[k] > s->on_y[i]) s->have[k] = 0;
             s->serial = s_copy_serial - 1u;
             rsxInvalidateTextureCache(c, GCM_INVALIDATE_TEXTURE);
@@ -1907,7 +1914,7 @@ static TileSheet *sheet_for(gcmContextData *c, const TexEntry *e)
         if (tex_decode_bands(e->fmt, e->addr, e->width, 0, e->height, (u8 *)s->mem, e->width * 4u, 1, NULL, 0, 0) != 0) return NULL;
         memset(s->have, 0, sizeof s->have);
         if (s->made) s->serial = s_copy_serial;                 /* the last course's tiles stay out of this one */
-        for (i = 0; s->made && i < EFB_COPY_TARGETS; i++) s->have[i] = s_efb_surf[i].serial;
+        for (i = 0; s->made && i < g_efb_copy_top; i++) s->have[i] = s_efb_surf[i].serial;
         s->made = e->made;
         s->serial = s->serial ? s->serial - 1u : 0u;
         s->part = r ? r->stamp : 0;
@@ -1918,7 +1925,7 @@ static TileSheet *sheet_for(gcmContextData *c, const TexEntry *e)
     if (s->serial != s_copy_serial) {
         int waited = 0;
         s->serial = s_copy_serial;
-        for (i = 0; i < EFB_COPY_TARGETS; i++) {
+        for (i = 0; i < g_efb_copy_top; i++) {
             const EfbCopyTarget *k = efb_copy_entry(i);
             const EfbSurface *sf = &s_efb_surf[i];
             gcmTransferScale sc;
@@ -2351,7 +2358,7 @@ char *gx_render_stats_line(char *buf, unsigned len)
     {
         unsigned shd = shader_entries_used();
         unsigned efb = 0, m;
-        for (m = 0; m < EFB_COPY_TARGETS; m++) {
+        for (m = 0; m < g_efb_copy_top; m++) {
             EfbCopyTarget *ct = efb_copy_entry(m);
             if (ct && ct->valid) efb++;
         }
@@ -2448,7 +2455,7 @@ void gx_render_shutdown(void)
     }
     {
         unsigned k;
-        for (k = 0; k < EFB_COPY_TARGETS; k++)
+        for (k = 0; k < g_efb_copy_top; k++)
             if (s_efb_surf[k].mem) { rsxFree(s_efb_surf[k].mem);
                                      s_efb_surf[k].mem = NULL; }
     }
@@ -3064,7 +3071,7 @@ static void light_report_edge(void)
         g_light_report = 0;
         rsx_wait_idle();
         LOG_INFO(LOG_CORE, "LIGHT end, %u materials", s_lr_n);
-        for (i = 0; i < EFB_COPY_TARGETS && n < 24; i++) {
+        for (i = 0; i < g_efb_copy_top && n < 24; i++) {
             const EfbCopyTarget *t = efb_copy_entry(i);
             if (!t || !t->valid || t->width < 32 || s_efb_surf[i].serial <= s_lr_serial) continue;
             LOG_INFO(LOG_CORE, "LIGHT copy %u = %08x fmt %u", i, (unsigned)t->addr, (unsigned)t->fmt);
@@ -5848,7 +5855,11 @@ static void on_draw_run(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
         run_singly(ctx, g, vat, cmd_addr, cmd_bytes, vsize);
         return;
     }
-    if (keyn == 0) {
+    /* Only the textures in use count. Bodies made for a light map name its
+     * matrix in every corner also when they are drawn without it. */
+    const u32 made = g->xf.num_texgens > g->bp.genmode.num_texgens ? g->xf.num_texgens : g->bp.genmode.num_texgens;
+    const u32 used = made >= 8u ? 0xFFu : (1u << made) - 1u;
+    if (((lo >> 1) & used) == 0) {
         run_issue(ctx, g, vat, cmd_addr, cmd_bytes, prims, verts, nidx, vsize);
         return;
     }
@@ -5864,9 +5875,9 @@ static void on_draw_run(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     for (k = 0, n = 0; k < 8u; k++)
         if (lo >> (1 + k) & 1u) {
             const unsigned row = (g->xf.mem[0x1040 + k] >> 7) & 0x1Fu;
-            rel[n++] = skip && row <= 1u;
+            rel[n++] = !(used >> k & 1u) ? 2u : skip && row <= 1u;
         }
-#define RUN_KEY(at, k) (u8)(mem_read8((at) + 3u + skip + (k)) - (rel[k] ? mem_read8((at) + 3u) : 0u))
+#define RUN_KEY(at, k) (rel[k] == 2u ? (u8)0 : (u8)(mem_read8((at) + 3u + skip + (k)) - (rel[k] ? mem_read8((at) + 3u) : 0u)))
     for (k = 0; k < keyn; k++)
         key[k] = RUN_KEY(cmd_addr + pos, k);
     seg_pos = pos; seg_prims = 0; seg_verts = 0; seg_nidx = 0;

@@ -15,6 +15,7 @@
 EfbCopyStats g_efb_copy;
 
 static EfbCopyTarget s_targets[EFB_COPY_TARGETS];
+unsigned g_efb_copy_top;
 
 /* efb_copy_find runs on every texture bind -- thousands a frame -- and the
  * table is 96 entries, so the answer is memoised per address. A target only
@@ -174,14 +175,16 @@ EfbCopyTarget *efb_copy_note(const BPCopy *c)
      * licence screen re-renders the same Mii into the same buffer every time
      * the selection moves, and keeping both would leave the stale one to be
      * found first. */
-    for (i = 0; i < EFB_COPY_TARGETS; i++)
+    for (i = 0; i < g_efb_copy_top; i++)
         if (s_targets[i].valid && s_targets[i].addr == c->dest_addr) {
             e = &s_targets[i];
             break;
         }
     if (!e)
-        for (i = 0; i < EFB_COPY_TARGETS; i++)
+        for (i = 0; i < g_efb_copy_top; i++)
             if (!s_targets[i].valid) { e = &s_targets[i]; break; }
+    if (!e && g_efb_copy_top < EFB_COPY_TARGETS)
+        e = &s_targets[g_efb_copy_top++];
     if (!e) {
         /* Full: evict the entry written longest ago.
          *
@@ -196,7 +199,7 @@ EfbCopyTarget *efb_copy_note(const BPCopy *c)
          * finished with. The cost of being wrong is one frame of a texture
          * that has moved on, not a decode of memory nothing ever wrote. */
         unsigned oldest = 0;
-        for (i = 1; i < EFB_COPY_TARGETS; i++)
+        for (i = 1; i < g_efb_copy_top; i++)
             if (s_targets[i].serial < s_targets[oldest].serial)
                 oldest = i;
         e = &s_targets[oldest];
@@ -280,7 +283,7 @@ static EfbCopyTarget *find_scan(u32 addr, unsigned width, unsigned height)
     unsigned i;
     EfbCopyTarget *contains = NULL;
 
-    for (i = 0; i < EFB_COPY_TARGETS; i++) {
+    for (i = 0; i < g_efb_copy_top; i++) {
         EfbCopyTarget *e = &s_targets[i];
         if (!e->valid)
             continue;
@@ -313,7 +316,7 @@ void efb_copy_invalidate_range(u32 addr, u32 bytes)
 {
     unsigned i;
     u32 end = addr + bytes;
-    for (i = 0; i < EFB_COPY_TARGETS; i++) {
+    for (i = 0; i < g_efb_copy_top; i++) {
         EfbCopyTarget *e = &s_targets[i];
         if (!e->valid)
             continue;
@@ -369,7 +372,7 @@ void efb_copy_reset(void)
 char *efb_copy_stats_line(char *buf, unsigned len)
 {
     unsigned i, live = 0;
-    for (i = 0; i < EFB_COPY_TARGETS; i++)
+    for (i = 0; i < g_efb_copy_top; i++)
         if (s_targets[i].valid) live++;
     snprintf(buf, len,
              "EFBC %u/%u  tex %llu  bind %llu  stale %llu  cpuw %llu  "
