@@ -222,6 +222,17 @@ bool Lift::plugins(const string& text) {
         if (kind == "start") {
             if (!starts || (word(a) >> 26 != 37 && word(a) != 0x7C0802A6u)) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
             for (auto& m : modules) if (m.id == id) asks = {m.image, m.image + m.fixed};
+            // It takes only what lies in a Wii's memory for an address, and looks for things in the modules, whose homes here lie
+            // above that: its limit, 81800000, becomes ours. As compiled: the address without its low 23 bits, or its distance
+            int limits = 0; const u32 more = game::IMAGE_END - game::HOMES;
+            for (auto& m : modules) if (m.id == id) for (u32 k = 1; k < m.sections; k++) if (m.at[k] & 1) {
+                u32 e = m.image + m.fixed; for (u32 j = 1; j < m.sections; j++) if ((m.at[j] & ~1u) > m.at[k]) e = std::min(e, m.at[j] & ~1u);
+                for (u32 q = m.at[k] & ~1u; q < e; q += 4) {
+                const u32 w = word(q);
+                if (w >> 26 == 10 && ((w & 0xFFFF) == 258 || (w & 0xFFFF) == 259)) { set(q, w + (more >> 23)); limits++; }
+                else if ((w & 0xFC1F0000u) == 0x3C000000u && ((w & 0xFFFF) == 0x817F || (w & 0xFFFF) == 0x017F)) { set(q, w + (more >> 16)); limits++; }
+            } }
+            fprintf(stderr, "plugins: %d limits of the memory moved\n", limits);
             const u32 nothing = to; add(0x38600000u); add(0x4E800020u); entries.insert(nothing); entries.insert(a); entries.insert(starts); set(starts, b(starts, to));
             const u32 table = END; auto hi = [](u32 v) { return (v + 0x8000) >> 16; };  // the loader's table lies behind the room
             for (u32 v : {0x7C0802A6u, 0x9421FFF0u, 0x90010014u, 0x3C600000u | hi(table), 0x38630000u | (table & 0xFFFF), 0x38830010u, 0x90830000u, 0x3CA00000u | hi(nothing), 0x38A50000u | (nothing & 0xFFFF)}) add(v);

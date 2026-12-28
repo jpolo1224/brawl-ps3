@@ -48,10 +48,17 @@ const uint32_t* ps3_tables_rest() { return s_rest; }
 uint64_t ticks() { uint64_t t; do __asm__ volatile("mftb %0" : "=r"(t)); while (!(t & 0xFFFFFFFFu)); return t; }
 static uint64_t s_begun;
 const char* ps3_seconds() { static char b[4][16]; static unsigned n; char* r = b[n++ & 3]; snprintf(r, 16, "%.2f", double(ticks() - s_begun) / double(TICKS)); return r; }
-void ps3_log(const char* f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); fflush(stderr); }
+// Every thread has a stderr of its own here: the log is the first thread's
+extern "C" { extern FILE* ps3_log_err; }
+void ps3_log(const char* f, ...) {
+    static int busy; while (__sync_lock_test_and_set(&busy, 1)) usleep(50);
+    FILE* to = ps3_log_err ? ps3_log_err : stderr;
+    va_list a; va_start(a, f); vfprintf(to, f, a); va_end(a); fflush(to); __sync_lock_release(&busy);
+}
 [[noreturn]] void ps3_fatal(const char* f, ...) {
-    va_list a; va_start(a, f); fputs("[ps3] STOPPED: ", stderr); vfprintf(stderr, f, a); fputc('\n', stderr); va_end(a);
-    kernel_status(); fflush(stderr); _exit(1);
+    FILE* to = ps3_log_err ? ps3_log_err : stderr;
+    va_list a; va_start(a, f); fputs("[ps3] STOPPED: ", to); vfprintf(to, f, a); fputc('\n', to); va_end(a);
+    kernel_status(); fflush(to); _exit(1);
 }
 
 // ---- memory: MEM1 at 0x80000000 and MEM2 at 0x90000000, where the game's code expects them
@@ -245,9 +252,9 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
     }
     if (form) {  // a register of the hardware, or memory seen without the cache
         const uint32_t e = (a ? ra : 0) + (op == 31 ? rb : uint32_t(int32_t(int16_t(w)))), v = d == 2 ? game::SDA2 : c->gpr[d];
-        if (e < game::NOWHERE) {
+        if (game::unsure(pc) ? game::nowhere(e) : e < 0x10000u) {
             static uint32_t said[32], n; bool is = false; for (uint32_t q = 0; q < n; q++) is |= said[q] == pc;
-            if (!is && n < 32) { said[n++] = pc; ps3_log("[net] nothing is at %04x, which the game goes to at %08x\n", unsigned(e), unsigned(pc)); }
+            if (!is && n < 32) { said[n++] = pc; ps3_log("[net] nothing is at %08x, which the game goes to at %08x\n", unsigned(e), unsigned(pc)); }
             if (form & 1) c->gpr[a] = e;
             if (form < 36 || (form >= 40 && form < 44)) c->gpr[d] = 0; else if (form >= 48 && form < 52) { c->fpr[d] = 0; if (form < 50) at<double>(PS1 + 8 * d) = 0; }
             return;

@@ -147,6 +147,9 @@ GAME_FUNCTION(0x8021A1E8, WPADGetDataFormat) GIVE(0)
 GAME_FUNCTION(0x8021A230, WPADSetDataFormat) GIVE(NO_REMOTE)
 GAME_FUNCTION(0x8021A338, WPADGetInfoAsync) { refused(c.gpr[5], c.gpr[3]); GIVE(NO_REMOTE) }
 GAME_FUNCTION(0x8021A558, WPADControlMotor) { (void)c; return false; }
+// A pack's own code may take a function's first instruction, which makes its frame, and go on at the second
+GAME_FUNCTION(0x802162A8, PADControlMotor_2nd) { c.gpr[1] += 32; return PADControlMotor(c); }
+GAME_FUNCTION(0x8021A55C, WPADControlMotor_2nd) { c.gpr[1] += 16; return false; }
 GAME_FUNCTION(0x8021AE80, WPADIsSpeakerEnabled) GIVE(0)
 GAME_FUNCTION(0x8021AEC4, WPADControlSpeaker) { refused(c.gpr[5], c.gpr[3]); GIVE(NO_REMOTE) }
 GAME_FUNCTION(0x8021C4E0, WPADGetSpeakerVolume) GIVE(0x59)

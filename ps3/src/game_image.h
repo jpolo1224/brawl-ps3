@@ -91,9 +91,14 @@ constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own 
 // The game's own way of playing over the network is never begun with the plug-in, but its screens still go through the objects
 // that begin it. A Wii would stop there; where the plug-in is made for, what is read through no address at all is 0 and what is
 // written is gone. So the loads and stores of that part of the game are ours (runtime.cpp), which look at the address first.
+// The camera at a match's start (the last two) asks for a fighter in every place, and in an empty one for one of a kind that
+// was never written; the network code fills unused memory with CC, so its address is any number.
 struct Part { uint32_t from, to; };
-constexpr Part UNSURE[] = {{0x800C7000u, 0x800D5000u}, {0x8013D000u, 0x8014C000u}};
-constexpr uint32_t NOWHERE = 0x10000u;  // addresses below it are none
+constexpr Part UNSURE[] = {{0x800C7000u, 0x800D5000u}, {0x8013D000u, 0x8014C000u}, {0x808155ECu, 0x80815720u}, {0x8084FEE0u, 0x8084FF28u}};
+inline bool nowhere(uint32_t a) {  // no memory of a Wii is there, nor its hardware
+    const uint32_t m = a >= 0xC0000000u ? a - 0x40000000u : a;
+    return m - 0x80000000u >= 0x01800000u && m - 0x90000000u >= 0x04000000u && a >> 25 != 0xCC000000u >> 25 && a < 0xE0000000u;
+}
 inline bool unsure(uint32_t pc) { for (const Part& p : UNSURE) if (pc >= p.from && pc < p.to) return true; return false; }
 
 // Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line
