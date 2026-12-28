@@ -51,9 +51,14 @@ constexpr uint32_t REAL_MODE = 0x801DE964u;
 constexpr uint32_t SOFT[] = {0x801DCF24u, 0x801DCF38u};
 // Small functions that ours in fast.cpp stand in for, in their order: a copy, a fill, lines of zeros, and the four that write
 // lines of the cache back; the product of two matrices, the matrix that turns back, a turn as a matrix, a product with four
-// rows, one matrix times many, the matrix for directions. 0: this game has none
+// rows, one matrix times many, the matrix for directions. 0: this game has none.
+// Then this game's own: the echo of its sound, a model's bones blended by shares, three angles as a matrix, and a number between
+// two keys of an animation, of four bytes a key and of six
 constexpr uint32_t FAST[] = {0x80004338u, 0x80004388u, 0x801D77A0u, 0x801D76E8u, 0x801D7718u, 0x801D7748u, 0x801D7774u,
-    0x801EC1B8u, 0, 0x801EC934u, 0, 0, 0};
+    0x801EC1B8u, 0x801EC41Cu, 0x801EC934u, 0, 0x801EC284u, 0x801EC514u,
+    0x80202A58u, 0x801A5414u, 0x801629ACu, 0x801943DCu, 0x8019426Cu};
+// Where the blended bones are made, and the sines and cosines of 256 parts of a turn with how much they rise
+constexpr uint32_t BLEND_WORK = 0x804A9A80u, SINES = 0x804097C8u;
 // What throws lines of the cache away: the PS3's caches agree with memory by themselves
 constexpr uint32_t CACHE[] = {0x801D76BCu};
 constexpr uint32_t ROOT = 0x80400B48u;  // a square root bit by bit, rounded as the PS3's own instruction does it

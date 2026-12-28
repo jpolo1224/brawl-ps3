@@ -4,7 +4,8 @@
 #include "sim.cpp"
 #undef main
 static vector<uint8_t> M(0x400000);     // 0x80C00000 to 0x81000000
-static uint8_t* ram(u32 a) { if (a < 0x80C00000u || a >= 0x81000000u) { printf("outside: %08X\n", a); exit(1); } return &M[a - 0x80C00000u]; }
+static vector<uint8_t> G;                // the game's own memory from 0x80400000 to 0x80600000, as its file has it
+static uint8_t* ram(u32 a) { if (a >= 0x80400000u && a < 0x80600000u && !G.empty()) return &G[a - 0x80400000u]; if (a < 0x80C00000u || a >= 0x81000000u) { printf("outside: %08X\n", a); exit(1); } return &M[a - 0x80C00000u]; }
 #define FAST_TEST
 typedef u32 VU __attribute__((vector_size(16))); typedef int32_t VI __attribute__((vector_size(16))); typedef float VF __attribute__((vector_size(16)));
 #define vector_unsigned_int VU
@@ -20,12 +21,53 @@ struct Words { uint8_t b[16]; Words(u32 a, u32 b_, u32 c, u32 d) { u32 v[4] = {a
 #include "../../out/lift/fast_math_host.inc"
 }
 u32 fast_concat(u32 a, u32 b, u32 c) { return second::fast_concat(a, b, c); } u32 fast_inverse(u32 a, u32 b, u32 c) { return second::fast_inverse(a, b, c); }
+u32 fast_echo(u32 a, u32 b) { return second::fast_echo(a, b); } u32 fast_blend(u32 a, u32 b, u32 c, u32 d) { return second::fast_blend(a, b, c, d); } u32 fast_angles(u32 a, float x, float y, float z) { return second::fast_angles(a, x, y, z); }
+float fast_key4(u32 a, float t) { return second::fast_key4(a, t); } float fast_key6(u32 a, float t) { return second::fast_key6(a, t); }
 u32 fast_turn(u32 a, u32 b, u32 c) { return second::fast_turn(a, b, c); } u32 fast_normals(u32 a, u32 b, u32 c) { return second::fast_normals(a, b, c); } u32 fast_project(u32 a, u32 b, u32 c) { return second::fast_project(a, b, c); } u32 fast_concats(u32 a, u32 b, u32 c, u32 d) { return second::fast_concats(a, b, c, d); }
 
 #include "own_test.h"
 
+// The echo, blended bones, three angles and the keys of an animation: made-up ones, through the game's own instructions and ours
+static int more_test(Lift& L, int runs) {
+    static vector<u32> none; int bad = 0; const u32 B = 0x80C00000u; double worst = 0;
+    for (int f = 13; f < 18; f++) { long long steps = 0; for (int n = 0; n < (f == 13 ? runs / 8 + 2 : runs); n++) {
+        u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
+        fill(M.begin(), M.end(), 0); G.assign(&L.mem[0x400000], &L.mem[0x600000]);
+        auto w32 = [&](u32 a, u32 v) { v = __builtin_bswap32(v); memcpy(ram(a), &v, 4); }; auto num = [&](u32 a, float x) { u32 v; memcpy(&v, &x, 4); w32(a, v); }; auto w16 = [&](u32 a, u32 v) { *ram(a) = v >> 8; *ram(a + 1) = v; };
+        auto some = [&] { return float(int(rnd(2000000)) - 1000000) * (rnd(3) ? 1e-6f : 1e-3f); }; u32 a = 0, b = 0, c = 0, d = 0; float x = 0, y = 0, z = 0;
+        if (f == 13) { a = B + 0x100; b = B + 0x200; u32 to = B + 0x1000; auto line = [&](u32 size, int kind) { const u32 at = to; for (u32 i = 0; i < size; i++) if (kind) w32(at + 4 * i, rnd(60000) - 30000); else num(at + 4 * i, some() * 100); to += 4 * size + 32 * rnd(3); return at; };
+            for (int i = 0; i < 3; i++) w32(a + 4 * i, line(96, 1));
+            const u32 nt = 130 + rnd(400), np = rnd(2) ? 1 + rnd(300) : 0; auto idx = [&](u32 at, u32 size) { w32(b + at, rnd(size)); };
+            for (int k = 0; k < 3; k++) { idx(12 + 4 * k, nt); num(b + 32 + 4 * k, some()); num(b + 140 + 4 * k, 0.9f * some()); w32(b + 4 * k, line(nt, 0)); if (np) w32(b + 44 + 4 * k, line(np, 0)); }
+            w32(b + 24, nt); w32(b + 60, np); if (np) idx(56, np);
+            for (int k = 0; k < 3; k++) { const u32 size = 100 + rnd(500), last = 50 + rnd(300); w32(b + 116 + 4 * k, size); idx(104 + 4 * k, size); for (int s = 0; s < 3; s++) w32(b + 68 + 12 * s + 4 * k, line(size, 0)); w32(b + 200 + 4 * k, line(last, 0)); w32(b + 224 + 4 * k, last); idx(212 + 4 * k, last); num(b + 252 + 4 * k, some()); }
+            for (int k = 0; k < 2; k++) { const u32 size = 40 + rnd(300); w32(b + 184 + 4 * k, size); idx(176 + 4 * k, size); for (int s = 0; s < 3; s++) w32(b + 152 + 8 * s + 4 * k, line(size, 0)); }
+            for (int o : {248, 264, 300, 308, 320, 324}) num(b + o, rnd(1000) * 0.001f); if (n % 9 == 8) w32(b + 268, 1 + rnd(3));
+            for (int o : {312, 316}) if (rnd(2)) { w32(b + o, B + 0x400 + o * 16); for (int i = 0; i < 3; i++) w32(B + 0x400 + o * 16 + 4 * i, line(96, 1)); } }
+        if (f == 14) { a = B + 0x4000; b = B + 0x1000; c = B + 0x100; d = B + 0x8000; const u32 m = B + 0x10000, dict = 0x40; w32(c, m); w32(m + 20, dict); for (u32 i = 0; i < 8; i++) { w32(m + dict + 20 + 16 * (i + 1), 0x200 + i * 0x100); for (int k = 0; k < 12; k++) num(m + dict + 0x200 + i * 0x100 + 160 + 4 * k, some()); }
+            for (u32 i = 0; i < 60; i++) { w32(b + 4 * i, rnd(16) << 28 | rnd(256)); for (int k = 0; k < 12; k++) { num(a + 48 * i + 4 * k, some()); num(game::BLEND_WORK + 48 * i + 4 * k, some()); } }
+            u32 p = d; for (int k = 1 + rnd(12); k; k--) { if (rnd(2)) { *ram(p) = 2; w16(p + 1, rnd(60)); w16(p + 3, rnd(8)); p += 5; } else { const u32 many = rnd(9); *ram(p) = 3; w16(p + 1, rnd(60)); *ram(p + 3) = many; p += 4; for (u32 j = 0; j < many; j++, p += 6) { w16(p, rnd(60)); float v = rnd(1000) * 0.001f; u32 bits_; memcpy(&bits_, &v, 4); w16(p + 2, bits_ >> 16); w16(p + 4, bits_); } } } *ram(p) = 1; }
+        if (f == 15) { a = B + 0x100; auto angle = [&] { const int k = rnd(12); return k == 0 ? 0.0f : k == 1 ? 65536.0f : k == 2 ? -65536.0f : k == 3 ? float(rnd(300000)) : k == 4 ? float(rnd(256)) : some() * 500; }; x = angle(); y = angle(); z = angle(); }
+        if (f >= 16) { a = B + 0x100; const u32 size = f == 16 ? 4 : 6; u32 count = 2 + rnd(rnd(3) ? 10 : 60); int t = rnd(rnd(2) ? 3 : 20) * (f == 16 ? 1 : 32); vector<int> ts; for (u32 i = 0; i < count && t < (f == 16 ? 256 : 32000); i++) { ts.push_back(t); t += f == 16 ? 1 + rnd(9) : 1 + rnd(400); } count = ts.size(); w16(a, count);
+            if (count < 2) continue; const float unit = f == 16 ? 1 : 32; num(a + 4, 1.0f / ((ts.back() - ts[0]) / unit)); num(a + 8, some()); num(a + 12, some());
+            for (u32 i = 0; i < count; i++) if (f == 16) w32(a + 16 + size * i, u32(ts[i]) << 24 | rnd(4096) << 12 | rnd(4096)); else { w16(a + 16 + size * i, ts[i]); w16(a + 18 + size * i, rnd(65536)); w16(a + 20 + size * i, rnd(65536)); }
+            const int k = rnd(8); x = k == 0 ? ts[rnd(count)] / unit : k == 1 ? -1.0f * rnd(4) : k == 2 ? ts.back() / unit + rnd(9) : k == 3 ? ts[0] / unit - 0.25f : ts[0] / unit + (ts.back() - ts[0]) / unit * (rnd(100000) / 100000.0f); }
+        static Run* r; delete r; r = new Run(L, none, 1); Run& R = *r; for (u32 i = 0; i < 0x40000; i++) R.gm.w[B + i] = M[i]; for (u32 i = 0x80400000u; i < 0x80600000u; i++) if (f == 14 ? i >= game::BLEND_WORK && i < game::BLEND_WORK + 4096 : f == 15 && i >= game::SINES && i < game::SINES + 4096) R.gm.w[i] = G[i - 0x80400000u];
+        for (int o = -27000; o < -22000; o += 4) for (int k = 0; k < 4; k++) R.gm.w[game::SDA2 + o + k] = L.mem[game::SDA2 + o + k - game::MEM1];
+        for (int i = 0; i < 32; i++) { R.g.r[i] = 0x1000 + i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.ctr = 0; R.g.gk = 0xFF; const u32 kinds[8] = {0, 0, 0x40004, 0x50005, 0x60006, 0x70007, 0x5070507, 0x8070807}; for (int i = 0; i < 8; i++) R.g.gq[i] = kinds[i];
+        R.g.r[1] = 0x80CF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.r[5] = c; R.g.r[6] = d; R.g.f[1] = R.g.p[1] = x; R.g.f[2] = R.g.p[2] = y; R.g.f[3] = R.g.p[3] = z;
+        u32 pc = game::FAST[f]; try { while (pc != 0x80000100u) { pc = R.guest(pc); R.gw.clear(); steps++; } } catch (Bad& e) { printf("%d: %s at %08X\n", f, e.s.c_str(), pc); return 1; }
+        float mine = 0; if (f == 13) fast_echo(a, b); if (f == 14) fast_blend(a, b, c, d); if (f == 15) fast_angles(a, x, y, z); if (f == 16) mine = fast_key4(a, x); if (f == 17) mine = fast_key6(a, x);
+        if (f >= 16 && mine != float(R.g.f[1])) { worst = max(worst, fabs(mine - R.g.f[1])); if (bad++ < 12) printf("function %d run %d at %g: %.9g, the game's %.9g\n", f, n, x, mine, R.g.f[1]); }
+        for (u32 i = 0; i < 0x40000; i += 4) { u32 u = 0; for (int k = 0; k < 4; k++) u = u << 8 | R.gm.w[B + i + k]; const u32 o = o32(B + i); if (u != o && ((u | o) & 0x7FFFFFFFu)) { if (bad++ < 12) printf("function %d run %d: at %x %08X, the game's %08X\n", f, n, i, o, u); break; } }
+        if (f == 14) for (u32 i = game::BLEND_WORK; i < game::BLEND_WORK + 4096; i += 4) { u32 u = 0; for (int k = 0; k < 4; k++) u = u << 8 | R.gm.w[i + k]; const u32 o = o32(i); if (u != o && ((u | o) & 0x7FFFFFFFu)) { if (bad++ < 12) printf("function %d run %d: work at %x %08X, the game's %08X\n", f, n, i, o, u); break; } }
+    } printf("function %d: %lld instructions of the game's\n", f, steps); }
+    G.clear(); printf("this game's own: %d runs differ\n", bad); return bad != 0;
+}
+
 int main(int c, char** v) {
     static Lift L; if (!L.load(v[1])) return 1; L.run(); static vector<u32> none;
+    if (c > 3 && atoi(v[3]) == 98) return more_test(L, atoi(v[2]));
     if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2]));
     if (c > 3 && atoi(v[3]) == 90) {     // the square root against the instruction
         int bad = 0, n = atoi(v[2]) * 20; for (int k = 0; k < n; k++) {
@@ -36,7 +78,7 @@ int main(int c, char** v) {
         } printf("root: %d of %d differ\n", bad, n); return bad != 0;
     } const int runs = c > 2 ? atoi(v[2]) : 400; int bad = 0; long long total = 0;
     const int only = c > 3 ? atoi(v[3]) : -1;
-    for (int f = 0; f < 13; f++) if (f < 3 || f > 6) if (only < 0 || f == only) for (int n = 0; n < runs; n++) {
+    for (int f = 0; f < 13; f++) if ((f < 3 || f > 6) && game::FAST[f]) if (only < 0 || f == only) for (int n = 0; n < runs; n++) {
         u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
         for (size_t i = 0; i < 0x40000; i += 4) { u32 x = u32(q = mix(q)); memcpy(&M[i], &x, 4); }
         u32 a = 0, b = 0, d = 0, e4 = 0; const u32 B = 0x80C00000u; bool words = false;
@@ -48,9 +90,9 @@ int main(int c, char** v) {
         if (f == 8 || f == 12) { a = B + 0x100 + 4 * rnd(8); b = rnd(2) ? a : B + 0x200 + 4 * rnd(8); for (int i = 0; i < 12; i++) num(a + 4 * i, rnd(20) ? some() : 0); if (rnd(15) == 0) for (int i = 0; i < 4; i++) num(a + 4 * i, 0); }
         if (f == 9) { a = B + 0x100 + 4 * rnd(8); b = B + 0x200 + 4 * rnd(8); for (int i = 0; i < 4; i++) num(b + 4 * i, some()); }
         if (f == 10) { a = B + 0x100 + 4 * rnd(8); b = B + 0x200 + 4 * rnd(8); d = rnd(4) == 0 ? a : rnd(3) == 0 ? b : B + 0x300 + 4 * rnd(8); for (int i = 0; i < 12; i++) num(a + 4 * i, some()); for (int i = 0; i < 16; i++) num(b + 4 * i, some()); }
-        if (f == 11) { e4 = 1 + rnd(20); a = B + 0x100 + 4 * rnd(8); b = B + 0x200 + 4 * rnd(8); d = rnd(3) ? B + 0x2000 + 4 * rnd(8) : b; for (int i = 0; i < 12; i++) num(a + 4 * i, some()); for (int i = 0; i < 12 * e4; i++) num(b + 4 * i, some()); }
+        if (f == 11) { e4 = 2 + rnd(20); a = B + 0x100 + 4 * rnd(8); b = B + 0x200 + 4 * rnd(8); d = rnd(3) ? B + 0x2000 + 4 * rnd(8) : b; for (int i = 0; i < 12; i++) num(a + 4 * i, some()); for (int i = 0; i < 12 * e4; i++) num(b + 4 * i, some()); }
         static Run* r; delete r; r = new Run(L, none, 1); Run& R = *r; for (size_t i = 0; i < 0x40000; i++) R.gm.w[0x80C00000u + u32(i)] = M[words ? i ^ 3 : i];
-        if (f >= 7) for (u32 from : {0x807D09F8u, 0x807058B0u}) for (u32 i = from; i < from + 8; i++) R.gm.w[i] = L.mem[i - game::MEM1];     // 0 and 1
+        if (f >= 7) for (u32 from : {game::SDA2 - 23440, game::SDA2 - 23432, game::SDA2 - 23496, game::SDA2 - 23488, game::SDA2 - 23480, game::SDA - 22976}) for (u32 i = from; i < from + 8; i++) R.gm.w[i] = L.mem[i - game::MEM1];     // 0 and 1
         for (int i = 0; i < 32; i++) { R.g.r[i] = 0x1000 + i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.ctr = 0; R.g.gk = 0; for (u32& x : R.g.gq) x = 0;
         R.g.r[1] = 0x80CF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.r[5] = d; R.g.r[6] = e4;
         u32 pc = game::FAST[f]; long steps = 0; try { while (pc != 0x80000100u && steps < 4000000) { if (u32 w = game::be32(&L.mem[pc - game::MEM1]); w >> 26 == 31 && (w >> 1 & 1023) == 1014) { for (u32 i = 0; i < 32; i++) R.gm.w[(u32(R.g.r[w >> 11 & 31]) & ~31u) + i] = 0; pc += 4; } else pc = R.guest(pc); steps++; R.gw.clear(); } } catch (Bad& e) { printf("%d: %s at %08X\n", f, e.s.c_str(), pc); return 1; }

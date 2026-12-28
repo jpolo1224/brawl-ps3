@@ -50,5 +50,7 @@ uint32_t written(uint32_t, uint32_t, uint32_t) { return 0; }
 #endif
 }
 
-uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_turn(uint32_t, uint32_t, uint32_t), fast_project(uint32_t, uint32_t, uint32_t), fast_normals(uint32_t, uint32_t, uint32_t), fast_concats(uint32_t, uint32_t, uint32_t, uint32_t);   // fast_math.cpp
-extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)zero, (void*)written, (void*)written, (void*)written, (void*)written, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_project, (void*)fast_concats, (void*)fast_normals};
+uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_turn(uint32_t, uint32_t, uint32_t), fast_project(uint32_t, uint32_t, uint32_t), fast_normals(uint32_t, uint32_t, uint32_t), fast_concats(uint32_t, uint32_t, uint32_t, uint32_t),
+    fast_echo(uint32_t, uint32_t), fast_blend(uint32_t, uint32_t, uint32_t, uint32_t), fast_angles(uint32_t, float, float, float); float fast_key4(uint32_t, float), fast_key6(uint32_t, float);   // fast_math.cpp
+extern "C" void* const ps3_fast[] = {(void*)copyOver, (void*)fillWith, (void*)zero, (void*)written, (void*)written, (void*)written, (void*)written, (void*)fast_concat, (void*)fast_inverse, (void*)fast_turn, (void*)fast_project, (void*)fast_concats, (void*)fast_normals,
+    (void*)fast_echo, (void*)fast_blend, (void*)fast_angles, (void*)fast_key4, (void*)fast_key6};

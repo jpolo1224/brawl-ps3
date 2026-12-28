@@ -6,7 +6,8 @@ static int own_test(Lift& L, int runs) {
     };
     static vector<u32> none; int bad = 0; double worst = 0;
     // the two for texts: whole numbers and jumps
-    for (u32 at : {0x80635620u, 0x8063E0E4u}) { const auto& words = OWN.at(at); long steps = 0, theirs = 0; for (int n = 0; n < runs * 4; n++) {
+    for (u32 at : std::initializer_list<u32>{}) {   // this game has none of ours
+         const auto& words = OWN.at(at); long steps = 0, theirs = 0; for (int n = 0; n < runs * 4; n++) {
         u64 q = mix(n * 7919 + at); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; }; const u32 B = 0x80C00000u, a = B + 0x100 + rnd(16), b = B + 0x200 + rnd(16); const int kinds = 1 + rnd(4);
         for (u32 i = 0; i < 0x400; i++) M[i] = rnd(256); auto letter = [&] { const u32 k = rnd(kinds); return uint8_t(rnd(200) ? (k == 3 ? 128 + rnd(128) : (rnd(3) ? 'a' : 'A') + k) : 1 + rnd(255)); };
         const int la = rnd(90), lb = rnd(rnd(3) ? 5 : 40); for (int i = 0; i < la; i++) *ram(a + i) = letter(); *ram(a + la) = 0; for (int i = 0; i < lb; i++) *ram(b + i) = rnd(3) && lb <= la ? *ram(a + la - lb + i) : letter(); *ram(b + lb) = 0;
@@ -35,7 +36,7 @@ static int own_test(Lift& L, int runs) {
         u64 q = mix(n * 7919 + at); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; }; const u32 B = 0x80C00000u, a = B + 0x100 + 4 * rnd(9), b = rnd(3) ? B + 0x200 + 4 * rnd(9) : a;
         for (u32 i = 0; i < 0x400; i++) M[i] = rnd(256); const float size = ldexpf(1, int(rnd(40)) - 20); const bool none3 = !rnd(30);
         for (u32 p : {a, b}) for (int i = 0; i < 3; i++) { float x = none3 ? 0 : float(int(rnd(2000001)) - 1000000) * 1e-6f * size; u32 v; memcpy(&v, &x, 4); *(u32*)ram(p + 4 * i) = __builtin_bswap32(v); }
-        if (at == 0x805C8AC0u && none3) continue;   // no direction: not a number in both
+        if (at == 0x801ED008u && none3) continue;   // no direction: not a number in both
         Run R(L, none, 1); for (u32 i = 0; i < 0x400; i++) R.gm.w[B + i] = M[i]; for (int i = 0; i < 32; i++) { R.g.r[i] = i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.gk = 0; for (u32& x : R.g.gq) x = 0;
         const float in = rnd(10) ? of(a) * of(a) : of(a); R.g.r[1] = 0x80CF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.f[1] = R.g.p[1] = in;
         for (u32 pc = at, k = 0; pc != 0x80000100u && k < 999; k++) { pc = R.guest(pc); R.gw.clear(); }
@@ -46,6 +47,10 @@ static int own_test(Lift& L, int runs) {
             const int op = w >> 26, D = w >> 21 & 31, A = w >> 16 & 31, C = w >> 11 & 31, E = w >> 6 & 31, x = w >> 1 & 1023; const int im = int16_t(w);
             if (w == 0x4E800020u) { ended = true; break; } if (w == 0x4C810020u) { if (cr != 4) { ended = true; break; } continue; }
             if (op == 30) { r[A] = r[D] & 0xFFFFFFFFu; continue; } if (op == 14) { r[D] = (A ? r[A] : 0) + im; continue; }
+            if (op == 15) { r[D] = (A ? r[A] : 0) + (s64(im) << 16); continue; }
+            if (op == 63 && x == 40) { f[D] = -f[C]; continue; }
+            if (op == 63 && (x & 31) == 23) { f[D] = f[A] >= 0 ? f[E] : f[C]; continue; }
+            if (op == 48 && u32(r[A]) == 0x805A0000u && !(r[A] >> 32)) { u32 y = game::be32(&L.mem[0x805A0000u + im - game::MEM1]); float z; memcpy(&z, &y, 4); f[D] = z; continue; }
             if (op == 48) { f[D] = A == 13 && im == 29752 ? 1.0 : of(u32(r[A] + im)); if (r[A] >> 32) goto wrong; continue; }
             if (op == 63 && x == 0) { cr = f[A] < f[C] ? 8 : f[A] > f[C] ? 4 : 2; continue; }
             if (op == 59) { const int y = x & 31; float z; if (y == 18) z = float(f[A]) / float(f[C]); else if (y == 20) z = float(f[A]) - float(f[C]); else if (y == 21) z = float(f[A]) + float(f[C]); else if (y == 22) z = sqrtf(float(f[C])); else if (y == 25) z = float(f[A]) * float(f[E]); else if (y == 29) z = fmaf(f[A], f[E], f[C]); else goto wrong; f[D] = z; continue; }
@@ -69,7 +74,7 @@ static int own_test(Lift& L, int runs) {
         }
         if (!ended) { printf("%08X runs on\n", at); return 1; }
         auto far = [&](double x, double y) { const double e = x == y ? 0 : fabs(x - y) / fabs(y); if (e > worst) worst = e; return !(e < 3e-7); };
-        if (at == 0x805C8AC0u) { for (u32 i = 0; i < 0x400; i++) { const u32 p = B + i; if (p >= b && p < b + 12) { if (p % 4) continue; u32 x = 0; for (int k = 0; k < 4; k++) x = x << 8 | R.gm.w[p + k]; float y; memcpy(&y, &x, 4); if (far(of(p), y) && bad++ < 9) printf("direction %d: %.9g, the game's %.9g\n", n, of(p), y); } else if (R.gm.w[p] != M[i] && bad++ < 9) printf("direction %d writes at %u\n", n, i); } }
+        if (at == 0x801ED008u) { for (u32 i = 0; i < 0x400; i++) { const u32 p = B + i; if (p >= b && p < b + 12) { if (p % 4) continue; u32 x = 0; for (int k = 0; k < 4; k++) x = x << 8 | R.gm.w[p + k]; float y; memcpy(&y, &x, 4); if (far(of(p), y) && bad++ < 9) printf("direction %d: %.9g, the game's %.9g\n", n, of(p), y); } else if (R.gm.w[p] != M[i] && bad++ < 9) printf("direction %d writes at %u\n", n, i); } }
         else if (far(f[1], R.g.f[1]) && bad++ < 9) printf("%08X run %d: %.9g, the game's %.9g\n", at, n, f[1], R.g.f[1]);
     }
     printf("ours in the place of small functions: %d wrong in %zu x %d runs, at most %.1e off\n", bad, OWN.size(), runs, worst); return bad != 0;

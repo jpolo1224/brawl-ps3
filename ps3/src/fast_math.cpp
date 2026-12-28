@@ -6,8 +6,10 @@
 #include "ps3_runtime.h"
 #include <altivec.h>
 #endif
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 typedef vector float VF; typedef vector unsigned char VB; typedef vector signed int VI; typedef vector signed short VS; typedef vector signed char VC;
 namespace {
@@ -41,7 +43,7 @@ uint32_t fast_inverse(uint32_t m, uint32_t to, uint32_t) {
     float l0 = msub(d, h, e * g), l1 = msub(b, g, a * h), l2 = msub(a, e, b * d);
     const float det = madd(g, k00, madd(d, k10, a * k20));
     if (det == 0.0f) return 0;
-    float r = 1.0f / det; r = nmsub(r, det * r, r + r);
+    float r = 1.0f / det; r = nmsub(det, r * r, r + r);
     k20 *= r; k21 *= r; k10 *= r; k11 *= r; k00 *= r; k01 *= r; l0 *= r; l1 *= r; l2 *= r;
     const float t0 = nmadd(k00, z, madd(k10, y, k20 * x)), t1 = nmadd(k01, z, madd(k11, y, k21 * x)), t2 = nmadd(l2, z, madd(l1, y, l0 * x));
     at<float>(to) = k20; at<float>(to + 4) = k10; at<float>(to + 8) = k00; at<float>(to + 12) = t0;
@@ -76,15 +78,183 @@ uint32_t fast_project(uint32_t a, uint32_t b, uint32_t to) {
 // The same matrix times n others in a row
 uint32_t fast_concats(uint32_t a, uint32_t b, uint32_t to, uint32_t n) { do { fast_concat(a, b, to); b += 48; to += 48; } while (--n); return 0; }
 
-// The matrix that turns directions as another one turns places: three rows of three; 0 when there is none
+// The matrix that turns directions as another one turns places: three rows of three and a zero; 0 when there is none
 uint32_t fast_normals(uint32_t m, uint32_t to, uint32_t) {
     const float a = at<float>(m), b = at<float>(m + 4), c = at<float>(m + 8), d = at<float>(m + 16), e = at<float>(m + 20), f = at<float>(m + 24), g = at<float>(m + 32), h = at<float>(m + 36), i = at<float>(m + 40);
     float o20 = msub(b, f, e * c), o21 = msub(c, d, f * a), o00 = msub(e, i, h * f), o01 = msub(f, g, i * d), o10 = msub(h, c, b * i), o11 = msub(i, a, c * g);
     float o02 = msub(d, h, e * g), o12 = msub(b, g, a * h), o22 = msub(a, e, b * d);
     const float det = madd(g, o20, madd(d, o10, a * o00));
     if (det == 0.0f) return 0;
-    float r = 1.0f / det; r = nmsub(det, r * r, r + r); r = nmsub(det, r * r, r + r);
-    const float all[9] = {o00 * r, o01 * r, o02 * r, o10 * r, o11 * r, o12 * r, o20 * r, o21 * r, o22 * r};
-    for (int k = 0; k < 9; k++) at<float>(to + 4 * k) = all[k];
+    float r = 1.0f / det; r = nmsub(det, r * r, r + r);
+    const float all[12] = {o00 * r, o01 * r, o02 * r, 0, o10 * r, o11 * r, o12 * r, 0, o20 * r, o21 * r, o22 * r, 0};
+    for (int k = 0; k < 12; k++) at<float>(to + 4 * k) = all[k];
     return 1;
+}
+
+// ---- what a match of four calls all the time
+namespace {
+typedef std::remove_reference<decltype(at<float>(0))>::type Fl;     // a float as it lies in the game's memory
+// Whole numbers and floats change places through memory, where a PS3 waits some 40 steps when it reads what it has only just
+// written. So all of them are written first, and read together.
+#ifdef FAST_TEST
+inline double cut(double x, int32_t& to) { to = int32_t(x); return double(to); }
+inline void settle(const int64_t*) {}
+inline float made(const int64_t& x) { return float(x); }
+#else
+inline double cut(double x, int32_t& to) { double w, back; __asm__("fctidz %0,%1" : "=d"(w) : "d"(x)); __asm__("stfiwx %1,0,%2" : "=m"(to) : "d"(w), "b"(&to)); __asm__("fcfid %0,%1" : "=d"(back) : "d"(w)); return back; }
+inline void settle(const int64_t* p) { __asm__ volatile("" : : "r"(p) : "memory"); }
+typedef double AliasD __attribute__((may_alias));
+inline float made(const int64_t& x) { const double b = *reinterpret_cast<const AliasD*>(&x); double r; __asm__("fcfid %0,%1" : "=d"(r) : "d"(b)); return float(r); }
+#endif
+inline uint32_t onward(uint32_t i, uint32_t size) { return ++i < size ? i : 0; }
+}
+
+// The echo of the game's sound: 96 values for each of three sides, through three combs and three all-pass filters, then a
+// little of the two others into each. The same sums in the same order, but the three sides next to each other, because a
+// float is only there ten steps after its sum began.
+uint32_t fast_echo(uint32_t sides, uint32_t e) {
+    constexpr int N = 96;
+    if (const uint32_t skip = at(e + 268)) { at(e + 268) = skip & ~2u; return 0; }
+    static Fl in[3][N] __attribute__((aligned(16))), out[3][N] __attribute__((aligned(16)));
+    const uint32_t more = at(e + 312), other = at(e + 316), side[3] = {at(sides), at(sides + 4), at(sides + 8)};
+    for (int c = 0; c < 3; c++) for (int i = 0; i < N; i += 4) {
+        VI v = (VI)load(side[c] + 4 * i); if (more) v = vec_add(v, (VI)load(at(more + 4 * c) + 4 * i));
+        vec_st(vec_ctf(v, 0), 0, reinterpret_cast<float*>(in[c] + i));
+    }
+    const float g0 = at<float>(e + 32), g1 = at<float>(e + 36), g2 = at<float>(e + 40), k0 = at<float>(e + 140), k1 = at<float>(e + 144), k2 = at<float>(e + 148);
+    const float pass = at<float>(e + 248), lowBy = at<float>(e + 264), keep = 1.0f - lowBy, late = 0.6f * at<float>(e + 308), across = 0.5f * at<float>(e + 300);
+    uint32_t t0 = at(e + 12), t1 = at(e + 16), t2 = at(e + 20), ip = at(e + 56), i0 = at(e + 104), i1 = at(e + 108), i2 = at(e + 112), p0 = at(e + 176), p1 = at(e + 180);
+    const uint32_t nt = at(e + 24), np = at(e + 60), n0 = at(e + 116), n1 = at(e + 120), n2 = at(e + 124), m0 = at(e + 184), m1 = at(e + 188);
+    Fl *T[3], *B[3] = {}, *C[3], *D[3], *E[3], *P[3], *Q[3], *R[3]; uint32_t q0 = at(e + 212), q1 = at(e + 216), q2 = at(e + 220); const uint32_t o0 = at(e + 224), o1 = at(e + 228), o2 = at(e + 232);
+    for (uint32_t c = 0; c < 3; c++) {
+        T[c] = &at<float>(at(e + 4 * c)); if (np) B[c] = &at<float>(at(e + 44 + 4 * c)); C[c] = &at<float>(at(e + 68 + 12 * c)); D[c] = &at<float>(at(e + 72 + 12 * c)); E[c] = &at<float>(at(e + 76 + 12 * c));
+        P[c] = &at<float>(at(e + 152 + 8 * c)); Q[c] = &at<float>(at(e + 156 + 8 * c)); R[c] = &at<float>(at(e + 200 + 4 * c));
+    }
+    float low0 = at<float>(e + 252), low1 = at<float>(e + 256), low2 = at<float>(e + 260);
+#define EACH(X) X(0) X(1) X(2)
+    for (int i = 0; i < N; i++) {
+#define X(c) const float x##c = in[c][i], a##c = T[c][t0], b##c = T[c][t1], d##c = T[c][t2], u##c = C[c][i0], v##c = D[c][i1], w##c = E[c][i2], r##c = P[c][p0], s##c = Q[c][p1], z##c = R[c][q##c]; float y##c = x##c;
+        EACH(X)
+#undef X
+        if (np) {
+#define X(c) y##c = B[c][ip]; B[c][ip] = x##c;
+            EACH(X)
+#undef X
+            ip = onward(ip, np);
+        }
+#define X(c) const float early##c = (g0 * a##c + g1 * b##c) + g2 * d##c; C[c][i0] = y##c + u##c * k0; D[c][i1] = y##c + v##c * k1; E[c][i2] = y##c + w##c * k2;
+        EACH(X)
+#undef X
+#define X(c) const float f##c = ((0.0f + u##c + v##c) + w##c) + r##c * pass;
+        EACH(X)
+#undef X
+#define X(c) P[c][p0] = f##c; const float g##c = (r##c - f##c * pass) + s##c * pass;
+        EACH(X)
+#undef X
+#define X(c) Q[c][p1] = g##c; low##c = keep * (s##c - g##c * pass) + lowBy * low##c;
+        EACH(X)
+#undef X
+#define X(c) const float h##c = low##c + z##c * pass;
+        EACH(X)
+#undef X
+#define X(c) R[c][q##c] = h##c; q##c = onward(q##c, o##c);
+        EACH(X)
+#undef X
+#define X(c) out[c][i] = (z##c - h##c * pass) * late + early##c;
+        EACH(X)
+#undef X
+        t0 = onward(t0, nt); t1 = onward(t1, nt); t2 = onward(t2, nt); i0 = onward(i0, n0); i1 = onward(i1, n1); i2 = onward(i2, n2); p0 = onward(p0, m0); p1 = onward(p1, m1);
+    }
+#undef EACH
+    at<float>(e + 252) = low0; at<float>(e + 256) = low1; at<float>(e + 260) = low2;
+    at(e + 12) = t0; at(e + 16) = t1; at(e + 20) = t2; if (np) at(e + 56) = ip; at(e + 104) = i0; at(e + 108) = i1; at(e + 112) = i2; at(e + 176) = p0; at(e + 180) = p1; at(e + 212) = q0; at(e + 216) = q1; at(e + 220) = q2;
+    const float by = at<float>(e + 320), otherBy = at<float>(e + 324);
+    static Fl all[3][N] __attribute__((aligned(16))), rest[3][N] __attribute__((aligned(16)));
+    for (int i = 0; i < N; i++) {
+        const float l = out[0][i], r = out[1][i], s = out[2][i], x = l + (r + s) * across, y = r + (l + s) * across, z = s + (l + r) * across;
+        all[0][i] = x * by; all[1][i] = y * by; all[2][i] = z * by; if (other) { rest[0][i] = x * otherBy; rest[1][i] = y * otherBy; rest[2][i] = z * otherBy; }
+    }
+    for (int c = 0; c < 3; c++) for (int i = 0; i < N; i += 4) store((VF)vec_cts(vec_ld(0, reinterpret_cast<const float*>(all[c] + i)), 0), side[c] + 4 * i);
+    if (other) for (int c = 0; c < 3; c++) { const uint32_t to = at(other + 4 * c); for (int i = 0; i < N; i += 4) store((VF)vec_cts(vec_ld(0, reinterpret_cast<const float*>(rest[c] + i)), 0), to + 4 * i); }
+    return 0;
+}
+
+// The matrices of a model's bones, by the model's own list: 2, which matrix, which bone: that bone's place times what turns it
+// back. 3, which matrix, how many: the sum of so many others by their shares. 1: the end.
+uint32_t fast_blend(uint32_t to, uint32_t flags, uint32_t model, uint32_t list) {
+    if (!list) return 0;
+    const uint32_t m = at(model), nodes = m + at(m + 20);
+    for (uint32_t kind; (kind = *ram(list)) != 1;) {
+        const uint32_t which = at<uint16_t>(list + 1);
+        if (kind != 3) { fast_concat(to + 48 * which, nodes + at(nodes + 20 + 16 * (at<uint16_t>(list + 3) + 1)) + 160, game::BLEND_WORK + 48 * which); list += 5; continue; }
+        uint32_t n = *ram(list + 3), flag = 0xF0000000u; const VF none = constant(s_minus); VF a = vec_sub(none, none), b = a, c = a;
+        for (list += 4; n; n--, list += 6) {
+            const uint32_t from = at<uint16_t>(list), p = game::BLEND_WORK + 48 * from; const VF by = vec_splat(load(list + 2), 0); const float* r = reinterpret_cast<const float*>(ram(p));
+            a = vec_madd(vec_ld(0, r), by, a); b = vec_madd(vec_ld(16, r), by, b); c = vec_madd(vec_ld(32, r), by, c); flag &= from == which ? flag : uint32_t(at(flags + 4 * from));
+        }
+        at(flags + 4 * which) = flag; const uint32_t p = to + 48 * which; store(a, p); store(b, p + 16); store(c, p + 32);
+    }
+    return 0;
+}
+
+// Three angles, a full turn being 256, as a matrix: around x, then y, then z. The game keeps the sine and the cosine of each of
+// the 256 parts, and how much they rise to the next.
+uint32_t fast_angles(uint32_t to, float x, float y, float z) {
+    float ax = std::fabs(x), ay = std::fabs(y), az = std::fabs(z);
+    while (ax > 65536.0f) ax -= 65536.0f;
+    while (ay > 65536.0f) ay -= 65536.0f;
+    while (az > 65536.0f) az -= 65536.0f;
+    int32_t ix, iy, iz; double wx = cut(ax, ix), wy = cut(ay, iy), wz = cut(az, iz);
+    if (ax == 65536.0f) { ix = 65535; wx = 65535; }
+    if (ay == 65536.0f) { iy = 65535; wy = 65535; }
+    if (az == 65536.0f) { iz = 65535; wz = 65535; }
+    const float fx = float(ax - wx), fy = float(ay - wy), fz = float(az - wz);
+    const uint32_t X = game::SINES + (ix & 255) * 16, Y = game::SINES + (iy & 255) * 16, Z = game::SINES + (iz & 255) * 16;
+    float sx = madd(at<float>(X + 8), fx, at<float>(X)), sy = madd(at<float>(Y + 8), fy, at<float>(Y)), sz = madd(at<float>(Z + 8), fz, at<float>(Z));
+    const float cx = madd(at<float>(X + 12), fx, at<float>(X + 4)), cy = madd(at<float>(Y + 12), fy, at<float>(Y + 4)), cz = madd(at<float>(Z + 12), fz, at<float>(Z + 4));
+    if (x < 0) sx = -sx;
+    if (y < 0) sy = -sy;
+    if (z < 0) sz = -sz;
+    const float a = sx * cz, b = cx * cz, c = sx * sz, d = cx * sz;
+    at<float>(to) = cz * cy; at<float>(to + 4) = madd(a, sy, -d); at<float>(to + 8) = madd(b, sy, c); at<float>(to + 12) = 0;
+    at<float>(to + 16) = sz * cy; at<float>(to + 20) = madd(c, sy, b); at<float>(to + 24) = madd(d, sy, -a); at<float>(to + 28) = 0;
+    at<float>(to + 32) = -sy; at<float>(to + 36) = sx * cy; at<float>(to + 40) = cx * cy; at<float>(to + 44) = 0;
+    return 0;
+}
+
+namespace {
+// A number at a time between two keys, each with its time, its number and its slope: the curve the game draws between them
+inline float between(uint32_t data, float t, float t0, float t1, float v0, float v1, float s0, float s1) {
+    const float by = at<float>(data + 8), from = at<float>(data + 12), a = madd(by, v0, from), b = madd(by, v1, from);
+    if (t == t0) return a;
+    const float x = t - t0, d = t1 - t0; float r = 1.0f / d; r = nmsub(d, r * r, r + r);
+    const float u = x * r, w = msub(x, r, 1.0f), h = x * w;
+    return madd(h, madd(w, s0, u * s1), madd(u, u * (msub(2.0f, u, 3.0f) * (a - b)), a));
+}
+}
+
+// The number that an animation has at a time. Keys of four bytes: the time in eight bits, the number in twelve, the slope in twelve
+float fast_key4(uint32_t data, float t) {
+    const uint32_t n = at<uint16_t>(data), keys = data + 16; int32_t now; const bool same = cut(t, now) == double(t);
+    const auto only = [&](uint32_t k) { int64_t v[1] __attribute__((aligned(16))) = {int64_t(at(k) >> 12 & 0xFFF)}; settle(v); return madd(at<float>(data + 8), made(v[0]), at<float>(data + 12)); };
+    const int32_t first = *ram(keys), last = *ram(keys + 4 * n - 4);
+    if (t <= 0.0f || now < first || (now == first && same)) return only(keys);
+    if (last <= now) return only(keys + 4 * n - 4);
+    uint32_t k = keys; for (uint32_t left = n; left > 1;) { const uint32_t half = left >> 1; k += (half << 2) & ~uint32_t((now - int32_t(*ram(k + 4 * half))) >> 31); left -= half; }
+    const uint32_t a = at(k), b = at(k + 4);
+    int64_t v[6] __attribute__((aligned(16))) = {int64_t(a >> 24), int64_t(b >> 24), int64_t(a >> 12 & 0xFFF), int64_t(b >> 12 & 0xFFF), int64_t(int32_t(a << 20) >> 20), int64_t(int32_t(b << 20) >> 20)}; settle(v);
+    return between(data, t, made(v[0]), made(v[1]), made(v[2]), made(v[3]), made(v[4]) * 0.03125f, made(v[5]) * 0.03125f);
+}
+
+// Keys of six bytes: the time in 32nd parts, the number, and the slope in 256th parts
+float fast_key6(uint32_t data, float t) {
+    const uint32_t n = at<uint16_t>(data), keys = data + 16; const float t32 = t * 32.0f; int32_t now; const double whole = cut(t32, now); const bool same = whole == double(t32), below = whole > double(t32);
+    const auto only = [&](uint32_t k) { int64_t v[1] __attribute__((aligned(16))) = {int64_t(at<uint16_t>(k + 2))}; settle(v); return madd(at<float>(data + 8), made(v[0]), at<float>(data + 12)); };
+    now -= below;
+    const int32_t first = at<int16_t>(keys), last = at<int16_t>(keys + 6 * n - 6);
+    if (now < first || (now == first && same)) return only(keys);
+    if (last <= now) return only(keys + 6 * n - 6);
+    uint32_t k = keys; for (uint32_t left = n; left > 1;) { const uint32_t half = left >> 1; k += (half * 6) & ~uint32_t((now - int32_t(at<int16_t>(k + 6 * half))) >> 31); left -= half; }
+    int64_t v[6] __attribute__((aligned(16))) = {int64_t(at<int16_t>(k)), int64_t(at<int16_t>(k + 6)), int64_t(at<uint16_t>(k + 2)), int64_t(at<uint16_t>(k + 8)), int64_t(at<int16_t>(k + 4)), int64_t(at<int16_t>(k + 10))}; settle(v);
+    return between(data, t, made(v[0]) * 0.03125f, made(v[1]) * 0.03125f, made(v[2]), made(v[3]), made(v[4]) * 0.00390625f, made(v[5]) * 0.00390625f);
 }
