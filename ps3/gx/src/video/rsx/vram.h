@@ -13,6 +13,8 @@ void  vram_state(uint32_t out[4]);
 }
 #endif
 #ifndef VRAM_ITSELF
+/* On the offset of vertices or of indices: they lie in graphics memory, not in main memory */
+#define VTX_IN_VRAM 0x80000000u
 #define rsxMemalign(align, bytes) vram_memalign((uint32_t)(align), (uint32_t)(bytes))
 #define rsxFree(ptr)              vram_free(ptr)
 #endif

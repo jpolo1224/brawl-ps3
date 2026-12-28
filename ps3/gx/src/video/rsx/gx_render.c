@@ -5339,7 +5339,7 @@ decode_done:
     {
         u32 off = spu_draw_active ? spu_draw_io_off
                 : s_arena_offset + base_vertex * sizeof(RenderVertex);
-        u8  loc = spu_draw_active ? GCM_LOCATION_CELL : GCM_LOCATION_RSX;
+        u8  loc = spu_draw_active && !(off & VTX_IN_VRAM) ? GCM_LOCATION_CELL : GCM_LOCATION_RSX;
         unsigned n3;
         /* The attribute layout never changes, only where this draw's vertices
          * start. So bind it once (per frame, and whenever the arena's memory
@@ -5373,11 +5373,11 @@ decode_done:
             s_vb_loc = loc;
             s_vb_epoch = s_const_epoch;
         }
-        rsx_set_vertex_base(c, off);
+        rsx_set_vertex_base(c, off & ~VTX_IN_VRAM);
 
         if (s_run.active) {
-            rsxDrawIndexArray(c, GCM_TYPE_TRIANGLES, s_run.idx_off, s_run.nidx,
-                              GCM_INDEX_TYPE_16B, GCM_LOCATION_CELL);
+            rsxDrawIndexArray(c, GCM_TYPE_TRIANGLES, s_run.idx_off & ~VTX_IN_VRAM, s_run.nidx,
+                              GCM_INDEX_TYPE_16B, s_run.idx_off & VTX_IN_VRAM ? GCM_LOCATION_RSX : GCM_LOCATION_CELL);
             g_run_draws++;
         } else if (g_batch_enable)
             batch_open(g, prim, vat, vertex_count, data_addr,

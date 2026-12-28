@@ -23,6 +23,7 @@
 #include "../../core/mem/memmap.h"
 #include "../../core/gx/gx.h"
 #include "../../video/rsx/spu_vtx_shared.h"
+#include "../../video/rsx/vram.h"
 #include "../../common/phase_prof.h"
 
 /* The app's USRDIR (platform/ps3/rescue_ps3.cpp), where vtx_spu.elf ships. */
@@ -284,12 +285,17 @@ static enum { KEEP_FREE, KEEP_TOP, KEEP_BOTTOM } s_keep_stage = KEEP_TOP;   /* s
 static void keep_init(void)
 {
     u32 mb;
+    /* In graphics memory: only the SPUs write them, and the RSX reads them again and again. Main memory is what a match runs out of. */
+    if ((s_keep = (u8 *)rsxMemalign(1024 * 1024, 24u << 20)) != NULL) {
+        if (rsxAddressToOffset(s_keep, &s_keep_off) != 0) { rsxFree(s_keep); s_keep = NULL; }
+        else { s_keep_end = s_keep_bytes = 24u << 20; s_keep_off |= VTX_IN_VRAM; }
+    }
     for (mb = 24; mb >= 2 && !s_keep; mb /= 2) {   /* a level of this game is 100,000 corners and more to a picture */
         s_keep = (u8 *)memalign(1024 * 1024, mb << 20);
         if (s_keep && gcmMapMainMemory(s_keep, mb << 20, &s_keep_off) != 0) { free(s_keep); s_keep = NULL; }
         if (s_keep) s_keep_end = s_keep_bytes = mb << 20;
     }
-    LOG_INFO(LOG_CORE, "spu_vtx: %u MB for shapes that do not change", (unsigned)(s_keep_bytes >> 20));
+    LOG_INFO(LOG_CORE, "spu_vtx: %u MB for shapes that do not change, in %s memory", (unsigned)(s_keep_bytes >> 20), s_keep_off & VTX_IN_VRAM ? "graphics" : "main");
 }
 u8 *spu_vtx_keep_alloc(u32 bytes, u32 *io_off_out, int again)
 {
