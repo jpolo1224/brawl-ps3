@@ -81,5 +81,15 @@ void end() {
 }
 }
 // The game's main loop says here that its frames begin, and here that they are done
-GAME_FUNCTION(0x80147394, FramesBegin) { *ram(game::SDA - 16464) = 1; begin(); (void)c; return false; }
+// The game's two pictures take turns: 1 is being drawn, 2 is through, 3 is on the screen, 0 is free. One signal of the graphics chip
+// says "through", for the one before as well: when the drawing was a picture late once, the game can take the wrong one for it.
+// Then it waits for the next picture forever, and what it does with each new one (a pack's settings are copied there) never comes
+// again. While the next is being drawn the one before it is on the screen, except then
+static void pictures() {
+    const uint32_t q = get(game::SDA - 17444), n = q ? *ram(q + 4) : 0, now = q ? *ram(q + 5) : 0; if (n < 2 || now >= n) return;
+    uint32_t &shown = at(q + 12 + 8 * now), &next = at(q + 12 + 8 * ((now + 1) % n));
+    if (next != 1 || (shown != 0 && shown != 2)) return;
+    shown = 3; next = 2; static unsigned said; if (said++ < 20) ps3_log("[gx] the game took one picture for another: put right\n");
+}
+GAME_FUNCTION(0x80147394, FramesBegin) { pictures(); *ram(game::SDA - 16464) = 1; begin(); (void)c; return false; }
 GAME_FUNCTION(0x801473A0, FramesEnd) { *ram(game::SDA - 16464) = 0; end(); (void)c; return false; }

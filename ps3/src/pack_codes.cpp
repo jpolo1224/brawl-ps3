@@ -189,8 +189,30 @@ bool give(CpuContext& c, State& s) {
     return false;
 }
 bool s_net;
-bool load(const char* name, uint32_t to, uint32_t room, const char* net) {
-    FILE* f = s_net ? fopen((std::string(PS3_USRDIR "/net/list-") + net).c_str(), "rb") : pack_card_file(name); if (!f) return false;
+uint32_t sum(const uint8_t* p, size_t n) { uint32_t h = 0x811C9DC5u; while (n--) h = (h ^ *p++) * 0x01000193u; return h; }
+std::vector<uint8_t> whole(FILE* f) { std::vector<uint8_t> v; if (!f) return v; fseek(f, 0, SEEK_END); v.resize(size_t(ftell(f))); fseek(f, 0, SEEK_SET); if (fread(v.data(), 1, v.size(), f) != v.size()) v.clear(); fclose(f); return v; }
+// The lists for playing over the network: the player's own two, put together anew with the little that is different (net/lists.bin)
+bool netLists() {
+    const std::vector<uint8_t> file[2] = {whole(pack_card_file("/rsbe01.gct")), whole(pack_card_file("/boost.gct"))}, d = whole(fopen(PS3_USRDIR "/net/lists.bin", "rb"));
+    size_t i = 4; const auto word = [&] { uint32_t v = 0; if (i + 4 <= d.size()) std::memcpy(&v, &d[i], 4); i += 4; return v; };
+    if (d.size() < 32 || std::memcmp(d.data(), "LST1", 4)) return false;
+    for (auto& f : file) { const uint32_t n = word(), h = word(); if (f.size() != n || sum(f.data(), n) != h) ps3_quit("the pack's files are of another version than playing over the network needs"); }
+    const struct { uint32_t to, room; } place[2] = {{LIST, LISTS_END - LIST}, {SECOND, LIST - SECOND}};
+    for (auto& p : place) {
+        const uint32_t n = word(), h = word(); uint32_t pieces = word(), have = 0; if (n > p.room) return false;
+        while (pieces--) {
+            const uint32_t from = word(), size = word(), at = from & 0x0FFFFFFFu, which = from >> 28; if (have + size > n) return false;
+            if (which == 2) { if (i + size > d.size()) return false; std::memcpy(ram(p.to + have), &d[i], size); i += size; }
+            else { if (which > 1 || at + size > file[which].size()) return false; std::memcpy(ram(p.to + have), &file[which][at], size); }
+            have += size;
+        }
+        if (have != n || sum(ram(p.to), n) != h) return false;
+        ps3_log("[codes] made for the network: %u bytes at %08x\n", unsigned(n), unsigned(p.to));
+    }
+    return true;
+}
+bool load(const char* name, uint32_t to, uint32_t room) {
+    FILE* f = pack_card_file(name); if (!f) return false;
     const size_t n = fread(ram(to), 1, room, f); fclose(f); ps3_log("[codes] %s: %u bytes at %08x\n", name, unsigned(n), unsigned(to)); return n > 16 && at(to) == HEAD;
 }
 }
@@ -217,8 +239,11 @@ void pack_start() {
     s_codes = *t++; s_code = reinterpret_cast<const game::Range*>(t);
     t += 2 * s_codes; { const uint32_t calls = *t++; for (uint32_t k = 0; k < calls; k++, t += 2) s_calls.push_back({t[0], t[1]}); std::sort(s_calls.begin(), s_calls.end(), [](auto& x, auto& y) { return x.to < y.to; }); }
     s_net = pack_net_load();  // the lists for playing over the network are nearly the same, and this program is made for one of the two
-    if (!load("/rsbe01.gct", LIST, LISTS_END - LIST, "one")) ps3_quit("the pack's files are not there");
-    if (!load("/boost.gct", SECOND, LIST - SECOND, "two")) ps3_log("[codes] no second list\n");
+    if (s_net) { if (!netLists()) ps3_quit("the pack's lists for the network cannot be made"); }
+    else {
+        if (!load("/rsbe01.gct", LIST, LISTS_END - LIST)) ps3_quit("the pack's files are not there");
+        if (!load("/boost.gct", SECOND, LIST - SECOND)) ps3_log("[codes] no second list\n");
+    }
     State s; s_install = true;
     begin(s, true); while (walk(s)) s.pc += at(s.pc - 4) * 8;
     s = {SECOND + 8, 0x80000000u, 0x80000000u, 0}; while (walk(s)) s.pc += at(s.pc - 4) * 8;

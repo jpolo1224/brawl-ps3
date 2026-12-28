@@ -2,6 +2,7 @@
 // game's code; here the hooks are converted along with the game (tools/lift/codes.cpp, "room" and "start"), so all that is
 // left is to put it together in its home and to run its first function once, before the game is entered.
 #include "game_image.h"
+#include "menu.h"
 #include "online.h"
 #include "ps3_runtime.h"
 #include <cstdio>
@@ -51,7 +52,10 @@ const uint32_t ONLINE_TICKS = uint32_t(TICKS);
 uint8_t* online_ram(uint32_t a, uint32_t n) { if (a < 0x20000000u) a |= 0x80000000u; else if (a >= 0xC0000000u) a -= 0x40000000u; return inRam(a, n ? n : 1) ? ram(a) : nullptr; }
 uint64_t online_ticks() { return ticks() + (uint64_t(at(DATE)) << 32); }
 void online_say(const char* text) { ps3_log("[net] %s%s", text, *text && text[strlen(text) - 1] == '\n' ? "" : "\n"); }
-void online_message(const char* text, uint32_t, uint32_t) { ps3_log("[net] on the screen: %s\n", text); }
+void online_message(const char* text, uint32_t ms, uint32_t colour) {  // comes as 0xAARRGGBB
+    menu_note(text, ms, colour << 8 | colour >> 24);
+    if (strncmp(text, "Ping", 4)) ps3_log("[net] on the screen: %s\n", text);
+}
 void online_quit(const char* why) { ps3_quit(why); }
 // A program that was made with the plug-in needs its file; one that was made without has none
 bool pack_net_load() {

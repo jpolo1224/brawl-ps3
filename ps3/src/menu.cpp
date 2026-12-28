@@ -7,6 +7,7 @@
 #include "../gx/src/video/rsx/pad_pictures.h"
 #include <atomic>
 #include <cstdio>
+#include <pthread.h>
 #include <cstring>
 #include <cmath>
 #include <initializer_list>
@@ -179,13 +180,43 @@ void paint() {
     const char* const keys = "Cross: choose    Circle: back    Left / Right: change"; text(640 - wide(keys, 22) / 2, 618, 22, keys, WHITE);
     s_newest.store(k, std::memory_order_release);
 }
+
+// ---- short messages in the corner while the game goes on, from any thread
+struct Note { char text[96]; uint32_t color; uint64_t until; } s_note[4]; pthread_mutex_t s_notes = PTHREAD_MUTEX_INITIALIZER;
+struct Hold { Hold() { pthread_mutex_lock(&s_notes); } ~Hold() { pthread_mutex_unlock(&s_notes); } };
+size_t kind(const char* s) { size_t n = 0; while (s[n] && (s[n] < '0' || s[n] > '9')) n++; return n; }  // "Ping: 16" takes the place of "Ping: 17"
+std::atomic<bool> s_told{false};
+// Laid out only when one comes or goes. False: there is nothing to show
+bool paintNotes() {
+    static bool any; bool anew = s_told.exchange(false); Hold hold; const uint64_t now = ticks(); int n = 0;
+    for (Note& m : s_note) if (m.text[0]) { if (now >= m.until) { m.text[0] = 0; anew = true; } else n++; }
+    if (!anew) return any;
+    any = n > 0; if (!any) return false;
+    int k = 0; while (k == s_newest.load() || k == s_playing.load() || k == s_before.load()) k++;
+    s_to = reinterpret_cast<Corner*>(ram(CORNERS + uint32_t(k) * LIST_BYTES)); s_n = 0; s_now = &s_list[k]; s_now->batches = 0;
+    float y = 40; for (const Note& m : s_note) if (m.text[0]) { const float w = wide(m.text, 22) + 28; round(52, y, w, 34, 15, 0x00000080u, 0x00000080u); text(66, y + 4, 22, m.text, m.color); y += 40; }
+    s_newest.store(k, std::memory_order_release); return true;
+}
+}
+void menu_note(const char* text, uint32_t ms, uint32_t color) {
+    Hold hold; Note* to = nullptr; const size_t n = kind(text);
+    for (Note& m : s_note) if (m.text[0] && kind(m.text) == n && !strncmp(m.text, text, n)) to = &m;
+    if (!to) for (Note& m : s_note) if (!m.text[0]) { to = &m; break; }
+    if (!to) { to = s_note; for (Note& m : s_note) if (m.until < to->until) to = &m; }  // the one that would go first
+    if (!to->text[0] || strncmp(to->text, text, sizeof to->text - 1) || to->color != color) s_told = true;
+    size_t k = 0; for (; text[k] && text[k] != '\n' && k < sizeof to->text - 1; k++) to->text[k] = text[k]; to->text[k] = 0;
+    to->color = color; to->until = ticks() + uint64_t(TICKS) * (ms > 20000 ? 20000 : ms) / 1000;
 }
 bool menu_open;
-static bool s_choosing; static unsigned s_held;
+static bool s_choosing, s_notes_up; static unsigned s_held;
 void menu_input(unsigned held) {
     if (s_choosing) { s_held = held; return; }
-    static unsigned was; static int again; unsigned hit = held & ~was; was = held;
-    if (hit & M_OPEN) { if (menu_open) close(); else { static bool made; if (!made) { made = true; pictures(); } menu_open = true; s_row = 0; } hit = 0; }
+    static bool made; static unsigned was; static int again; unsigned hit = held & ~was; was = held;
+    if (hit & M_OPEN) { if (menu_open) close(); else { if (!made) { made = true; pictures(); } menu_open = true; s_row = 0; } hit = 0; }
+    if (!menu_open && (s_told.load() || s_notes_up)) {
+        if (!made) { made = true; pictures(); }
+        if ((s_notes_up = paintNotes())) return;
+    }
     if (!menu_open) { if (s_newest.load(std::memory_order_relaxed) >= 0) s_newest.store(-1, std::memory_order_release); return; }
     if (held & 15) { if (hit & 15) again = 24; else if (--again <= 0) { hit |= held & 15; again = 5; } }
     if (hit & (M_PREV | M_NEXT)) { s_tab = (s_tab + (hit & M_NEXT ? 1 : TAB_COUNT - 1)) % TAB_COUNT; s_row = 0; hit = 0; }
@@ -200,6 +231,7 @@ void menu_input(unsigned held) {
     if (hit & M_BACK) close();
     if (hit) apply();
     if (menu_open) paint();
+    s_told = true;  // once it is closed the messages are laid out again, or its picture goes
 }
 
 void menu_play() {
