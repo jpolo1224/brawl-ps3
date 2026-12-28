@@ -125,7 +125,68 @@ FUNC ps3_hook_entry
     ld r1, 0x70(r1)
     mtlr r0
     blr
+// A whole function that we may do (game::BIG, fast_big.cpp): r2 = eight times which, r12 = where the game's function goes back
+// to. Its answer goes there; NOT_OURS means that the game's own code does it, with all it was called with. The ninth thing
+// ours gets is the game's stack.
+#define BIGGER 0xC0
+FUNC ps3_big_entry
+    mr r11, r1
+    lwz r1, HOST_SP(r13)
+    addi r1, r1, -BIGGER
+    std r11, 0x70(r1)
+    std r11, 0(r1)
+    clrldi r12, r12, 32
+    std r12, 0x78(r1)
+    mflr r0
+    std r0, 0x60(r1)
+    clrldi r3, r3, 32
+    clrldi r4, r4, 32
+    clrldi r5, r5, 32
+    clrldi r6, r6, 32
+    clrldi r7, r7, 32
+    clrldi r8, r8, 32
+    clrldi r9, r9, 32
+    clrldi r10, r10, 32
+    std r3, 0x80(r1)
+    std r4, 0x88(r1)
+    std r5, 0x90(r1)
+    std r6, 0x98(r1)
+    std r7, 0xA0(r1)
+    std r8, 0xA8(r1)
+    std r9, 0xB0(r1)
+    std r10, 0xB8(r1)
+    mr r11, r2
+    lwz r2, HOST_TOC(r13)
+    lwz r13, HOST_TLS(r13)
+    ld r12, .Lbig@toc(r2)
+    ldx r12, r12, r11
+    ld r12, 0(r12)
+    mtctr r12
+    bctrl
+    nop
+    lis r13, 0x805A
+    addi r13, r13, -0x2100
+    clrldi r13, r13, 32
+    ld r12, 0x78(r1)
+    cmpdi r3, -1
+    beq 1f
+    mtlr r12
+    ld r1, 0x70(r1)
+    blr
+1:  ld r0, 0x60(r1)
+    mtlr r0
+    ld r3, 0x80(r1)
+    ld r4, 0x88(r1)
+    ld r5, 0x90(r1)
+    ld r6, 0x98(r1)
+    ld r7, 0xA0(r1)
+    ld r8, 0xA8(r1)
+    ld r9, 0xB0(r1)
+    ld r10, 0xB8(r1)
+    ld r1, 0x70(r1)
+    blr
     .section ".toc","aw"
+.Lbig: .tc ps3_big[TC],ps3_big
 .Lhooks: .tc ps3_hooks[TC],ps3_hooks
 .Lfast: .tc ps3_fast[TC],ps3_fast
     .text

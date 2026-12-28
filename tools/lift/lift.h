@@ -20,6 +20,7 @@ constexpr int PS1 = BASE, SPILL = BASE + 0x100, LR = BASE + 0x120, HLE = BASE + 
 }
 namespace ctx { constexpr int EST = BASE + 0x6C0, EST_RES = BASE + 0x700, EST_ROOT = BASE + 0x800; }  // the Wii's two estimates: the number, four registers put by, the tables (estimate.S)
 namespace ctx { constexpr int FLOATS = BASE + 0x680; }  // 16 on their way to the graphics fifo
+namespace ctx { constexpr int BIG = BASE + 0x664; }   // where ps3_big_entry lies (glue.S)
 namespace ctx { constexpr int HOOK = BASE + 0x660; }  // where ps3_hook_entry lies (glue.S)
 namespace ctx { constexpr int DATE = BASE + 0x64C; }  // added to the upper half of the clock: a Wii's menu sets it to the time since 2000
 namespace ctx { constexpr int FAST = BASE + 0x648; }  // where ps3_fast_entry lies (glue.S)
@@ -33,6 +34,7 @@ struct Lift {
     game::Image im; std::vector<game::Module> modules;
     std::set<uint32_t> entries;               // reached from elsewhere: nothing is known about the registers there
     std::map<uint32_t, int> fast;             // small functions of ours that need no context (game::FAST)
+    std::map<uint32_t, int> big;              // whole functions of ours that may leave it to the game's (game::BIG)
     std::map<uint32_t, int> hooks;            // places where our code may do the next piece of a function (game::HOOKS)
     std::map<uint32_t, int> waits;            // places of a loop where our code is called first
     std::map<uint32_t, int> soft;             // of these, the ones called only when something waits

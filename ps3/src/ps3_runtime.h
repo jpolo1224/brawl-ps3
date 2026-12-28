@@ -19,7 +19,7 @@ static_assert(offsetof(CpuContext, fpr) == 0x98);
 
 // The block the game's code and ours share: tools/lift/lift.h
 constexpr uint32_t CTX = 0x805A5200u;
-constexpr uint32_t PS1 = CTX, HLE = CTX + 0x128, TRAP = CTX + 0x12C, FAST = CTX + 0x648, HOOK = CTX + 0x660, DATE = CTX + 0x64C, FIFO = CTX + 0x130, MSR = CTX + 0x134, ONE = CTX + 0x138, HOST_SP = CTX + 0x13C, HOST_TOC = CTX + 0x140, HOST_TLS = CTX + 0x144, PEND = CTX + 0x158, SPR = CTX + 0x200, DYN = CTX + 0x3C0;
+constexpr uint32_t PS1 = CTX, HLE = CTX + 0x128, TRAP = CTX + 0x12C, FAST = CTX + 0x648, HOOK = CTX + 0x660, BIG = CTX + 0x664, DATE = CTX + 0x64C, FIFO = CTX + 0x130, MSR = CTX + 0x134, ONE = CTX + 0x138, HOST_SP = CTX + 0x13C, HOST_TOC = CTX + 0x140, HOST_TLS = CTX + 0x144, PEND = CTX + 0x158, SPR = CTX + 0x200, DYN = CTX + 0x3C0;
 
 // Its memory, and behind that the homes of the modules (game_image.h: HOMES to IMAGE_END), whose pictures and models it draws too
 constexpr uint32_t RAM_END = 0x82800000u;

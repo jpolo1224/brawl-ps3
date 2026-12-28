@@ -105,7 +105,7 @@ struct Run {
         case 46: { u32 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) load(32, r, a); break; } case 47: { u32 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) store(36, r, a); break; }
         case 56: case 57: case 60: case 61: { const int G = w >> 12 & 7; if (G) {  // packed numbers
                 const u32 fmt = c.gk >> G & 1 ? c.gq[G] : packed_fixed[G]; if (fmt == ~0u) throw Out();
-                if ((fmt >> (i.op < 60 ? 24 : 8) & 63) > 15) throw Out();  /* no model has such a scale */ const int form = fmt >> (i.op < 60 ? 16 : 0) & 7, scale = int(fmt >> (i.op < 60 ? 24 : 8) << 26) >> 26; if (form < 4) throw Out(); u32 a = R(i.a) + (int(w << 20) >> 20); const int size = form & 1 ? 2 : 1, count = w >> 15 & 1 ? 1 : 2; double v[2] = {1, 1};
+                if ((fmt >> (i.op < 60 ? 24 : 8) & 63) > 15 && !gm.flat) throw Out();  /* no model has such a scale */ const int form = fmt >> (i.op < 60 ? 16 : 0) & 7, scale = int(fmt >> (i.op < 60 ? 24 : 8) << 26) >> 26; if (form < 4) throw Out(); u32 a = R(i.a) + (int(w << 20) >> 20); const int size = form & 1 ? 2 : 1, count = w >> 15 & 1 ? 1 : 2; double v[2] = {1, 1};
                 if (a >> 8 == 0xCC0080) throw Out();
                 for (int n = 0; n < count; n++) { ea(a + n * size); if (i.op < 60) { u32 x = u32(gm.get(a + n * size, size)); v[n] = form == 4 || form == 5 ? int(x) : form == 6 ? int(int8_t(x)) : int(int16_t(x)); }
                     else { double x = ldexp(n ? c.p[i.d] : c.f[i.d], scale), lo = form == 6 ? -128 : form == 7 ? -32768 : 0, hi = form == 4 ? 255 : form == 5 ? 65535 : form == 6 ? 127 : 32767; put(a + n * size, size, u32(x != x ? int(hi) : int(x < lo ? lo : x > hi ? hi : x)) & (size == 1 ? 0xFF : 0xFFFF)); } }
