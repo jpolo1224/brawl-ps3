@@ -1,5 +1,6 @@
 // The port's own settings (Select + Start) and the menu they are in. Closed, it costs nothing.
 #pragma once
+#include <vector>
 enum Set { S_VOLUME, S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, S_DEAD, S_RUMBLE, S_RUMBLE_SIZE, S_COUNT };
 enum Act { ACT_NONE, ACT_A, ACT_B, ACT_X, ACT_Y, ACT_Z, ACT_L, ACT_R };  // a GameCube controller's buttons
 extern int set[S_COUNT];
@@ -11,5 +12,6 @@ void menu_input(unsigned held);  // once a refresh, by the thread that reads the
 void menu_play();                // by the graphics thread, before a finished picture is copied out
 
 // The start: which version to play (import.h). menu_choose returns when the game itself was chosen, and starts the other programs.
-void menu_choose();   // by the thread that starts the game, after gx::start()
+struct Version;
+void menu_choose(const std::vector<Version>& all);  // by the thread that starts the game, after gx::start()
 bool menu_front();    // by the graphics thread, before the game's commands: draws one picture, or says there is nothing to choose

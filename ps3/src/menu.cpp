@@ -292,8 +292,8 @@ bool menu_front() {
     gx_overlay_end(); return true;
 }
 #define CHOSEN_AT PS3_USRDIR "/data/version.txt"
-void menu_choose() {
-    const std::vector<Version> all = import_versions(); if (all.size() < 2) return;
+void menu_choose(const std::vector<Version>& all) {
+    if (all.size() < 2) return;
     int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
     if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
     if (test < 0) {

@@ -64,7 +64,8 @@ void* run(void*) {
     ps3_start_runtime();
     if (!ps3_map_memory()) return nullptr;
     if (!import_files()) ps3_quit("no game to play");
-    settings_load(); gx::start(); if (!pack_start) menu_choose();
+    std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
+    settings_load(); gx::start(); menu_choose(versions);
     loadGame(); ps3_start_shared_block(); lowMemory();
     ps3_log("[ps3] the game is in memory\n");
     if (pack_start) pack_start();
