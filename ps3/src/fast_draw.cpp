@@ -21,7 +21,7 @@ inline void w8(uint32_t a, uint32_t v) { *reinterpret_cast<uint8_t*>(uintptr_t(a
 inline void soon(uint32_t a) { __builtin_prefetch(reinterpret_cast<const void*>(uintptr_t(a))); }
 // The graphics commands
 struct Fifo {
-    uint8_t* p; Fifo() : p(reinterpret_cast<uint8_t*>(uintptr_t(at(FIFO)))) {}
+    uint8_t* p; Fifo(uint8_t* q) : p(q) {} Fifo() : p(reinterpret_cast<uint8_t*>(uintptr_t(at(FIFO)))) {}
     void end() { at(FIFO) = uint32_t(uintptr_t(p)); }
     void b(uint32_t v) { *p++ = uint8_t(v); }
     void h(uint32_t v) { *reinterpret_cast<W2*>(p) = uint16_t(v); p += 2; }
@@ -29,7 +29,15 @@ struct Fifo {
     void bp(uint32_t v) { p[0] = 0x61; *reinterpret_cast<W4*>(p + 1) = v; p += 5; }
     void xf(uint32_t reg, uint32_t v) { p[0] = 0x10; *reinterpret_cast<W4*>(p + 1) = reg; *reinterpret_cast<W4*>(p + 5) = v; p += 9; }  // one word
 };
+// Where the commands go on is handed over and given back as it is, not by reference: as one of a caller's variables it would
+// lie in memory, and every word written would first read back where the last one ended, which a PS3 waits 40 cycles for.
+using Place = uint8_t*; inline Place place(Fifo& f) { return f.p; } inline void back(Fifo& f, Place p) { f.p = p; }
+#define TAKE Fifo f(at_)
+#else
+using Place = Fifo*; inline Place place(Fifo& f) { return &f; } inline void back(Fifo&, Place) {}
+#define TAKE Fifo& f = *at_
 #endif
+#define ALWAYS inline __attribute__((always_inline))
 
 // Where the game remembers what the chip holds. +0 texture coordinates, channels, steps, indirect steps (a byte each); +4 which
 // sides are left out; +8 how much of these has gone to the chip; +12 the same for the sizes at +16 (by texture) and +48 (by
@@ -40,27 +48,31 @@ constexpr uint32_t REGION_OF_TEXTURE = 0x801ED554u, REGION_OF_PALETTE = 0x801ED6
 
 inline uint32_t numbers() { const uint32_t w = r32(S); return ((w >> 8 & 255) - 1) << 10 | (w & 255) << 16 | (w >> 16 & 255) << 4 | w >> 24; }
 inline uint32_t sides() { const uint32_t c = r32(S + 4); return (c >> 1 & 1) | (c << 1 & 2); }
-inline void part(Fifo& f) { const uint32_t n = r32(S + 8); if ((n & 7) != 6) return; f.bp(0xFE07FC3Fu); f.bp(numbers() | sides() << 14); w32(S + 8, n | 1); }
-inline void full(Fifo& f) {
+ALWAYS void part(Fifo& f) { const uint32_t n = r32(S + 8); if ((n & 7) != 6) return; f.bp(0xFE07FC3Fu); f.bp(numbers() | sides() << 14); w32(S + 8, n | 1); }
+ALWAYS void full(Fifo& f) {
     const uint32_t n = r32(S + 8); if (!(n & 4) || (n & 3) == 3) return;
     f.bp(0xFE07FC3Fu); f.bp(numbers() | sides() << 14); const uint32_t w = r32(S); f.xf(0x1009, w >> 16 & 255); f.xf(0x103F, w >> 24); w32(S + 8, n | 3);
 }
-inline void sizes(Fifo& f) {
-    const uint32_t n = r32(S + 12); if ((n & 3) != 2) return; const uint32_t many = r8(S); if (!many) return;
+Place sizes_(Place at_) {
+    TAKE;
+    const uint32_t n = r32(S + 12); if ((n & 3) != 2) return place(f); const uint32_t many = r8(S); if (!many) return place(f);
     for (uint32_t i = 0; i < many; i++) {
         const uint32_t t = r8(S + 112 + i); if (t == 255) continue;
         const uint32_t w = r16(S + 16 + 4 * t), h = r16(S + 18 + 4 * t); w16(S + 48 + 8 * i, w); w16(S + 50 + 8 * i, h);
         f.bp(0xFE03FFFFu); f.bp((w - 1) | (48 + 2 * i) << 24); f.bp((h - 1) | (49 + 2 * i) << 24);
     }
     w32(S + 12, n | 1);
+    return place(f);
 }
+ALWAYS void sizes(Fifo& f) { back(f, sizes_(place(f))); }
 // The size of a texture for the coordinate that goes with it, by the game's graphics library
-inline void size_of(Fifo& f, uint32_t gx, uint32_t map, uint32_t coord) {
+ALWAYS void size_of(Fifo& f, uint32_t gx, uint32_t map, uint32_t coord) {
     const uint32_t image = r32(gx + 1380 + 4 * map), mode = r32(gx + 1412 + 4 * map);
     const uint32_t s = (r32(gx + 264 + 4 * coord) & 0xFFFE0000u) | (image & 1023) | ((mode & 3) == 1) << 16, t = (r32(gx + 296 + 4 * coord) & 0xFFFE0000u) | (image >> 10 & 1023) | ((mode >> 2 & 3) == 1) << 16;
     w32(gx + 264 + 4 * coord, s); w32(gx + 296 + 4 * coord, t); f.bp(s); f.bp(t); w16(gx + 2, 0);
 }
-void flush(Fifo& f, uint32_t gx) {
+Place flush_(Place at_, uint32_t gx) {
+    TAKE;
     const uint32_t manual = r32(gx + 1508);
     if (r32(gx + 1532) & 1 && manual != 255) {
         const uint32_t mode = r32(gx + 596), steps = (mode >> 10 & 15) + 1, extra = mode >> 16 & 7, from = r32(gx + 368);
@@ -72,26 +84,35 @@ void flush(Fifo& f, uint32_t gx) {
         }
     }
     w32(gx + 1532, 0);
+    return place(f);
 }
+ALWAYS void flush(Fifo& f, uint32_t gx) { back(f, flush_(place(f), gx)); }
 // A list of commands. After the graphics library was used (so) it wants its say first, as in GXCallDisplayList
-void list(Fifo& f, uint32_t at, uint32_t size, uint32_t so) {
+Place list_(Place at_, uint32_t at, uint32_t size, uint32_t so) {
+    TAKE;
     if (so) {
         const uint32_t gx = r32(GX); if (r32(gx + 1532)) flush(f, gx);
         if (!r32(gx)) { const uint32_t each = r16(gx + 4), n = each * r16(gx + 6); f.b(0x98); f.h(each); if (n) for (uint32_t k = (n + 3) >> 2; k; k--) f.w(0); w16(gx + 2, 1); }
     }
     f.b(0x40); f.w(at); f.w(size);
+    return place(f);
 }
+ALWAYS void list(Fifo& f, uint32_t at, uint32_t size, uint32_t so) { back(f, list_(place(f), at, size, so)); }
 inline uint32_t taken() { const uint32_t so = r8(LISTS); if (so) w8(LISTS, 0); return so; }
 inline uint32_t id(uint32_t first, uint32_t k) { return (first + (k & 3) + (k & 4) * 8) << 24; }
 
-void texture(Fifo& f, uint32_t gx, uint32_t o, uint32_t k) {
+Place texture_(Place at_, uint32_t gx, uint32_t o, uint32_t k) {
+    TAKE;
     const uint32_t kind = r32(o + 20), many = r8(o + 31), region = gx + 16 * k + (kind == 6 ? (many & 1 ? 856 : 728) : kind >= 8 && kind <= 10 ? 600 : many & 1 ? 728 : 600);
     const uint32_t a = (r32(o) & 0xFFFFFF) | id(0x80, k), b = (r32(o + 4) & 0xFFFFFF) | id(0x84, k), c = (r32(o + 8) & 0xFFFFFF) | id(0x88, k), d = (r32(o + 12) & 0xFFFFFF) | id(0x94, k), e = (r32(region) & 0xFFFFFF) | id(0x8C, k), g = (r32(region + 4) & 0xFFFFFF) | id(0x90, k);
     f.bp(a); f.bp(b); f.bp(c); f.bp(e); f.bp(g); f.bp(d); w32(o, a); w32(o + 4, b); w32(o + 8, c); w32(region, e); w32(region + 4, g); w32(o + 12, d);
     if (!(many & 2)) { const uint32_t t = gx + 984 + 16 * r32(o + 24), v = (r32(t + 4) & 0xFFFFFF) | id(0x98, k); w32(t + 4, v); f.bp(v); }
     w32(gx + 1380 + 4 * k, c); w32(gx + 1412 + 4 * k, a); w32(gx + 1532, r32(gx + 1532) | 1); w16(gx + 2, 0);
+    return place(f);
 }
-void textures(Fifo& f, uint32_t gx, uint32_t from) {
+ALWAYS void texture(Fifo& f, uint32_t gx, uint32_t o, uint32_t k) { back(f, texture_(place(f), gx, o, k)); }
+Place textures_(Place at_, uint32_t gx, uint32_t from) {
+    TAKE;
     uint32_t valid = r8(S + 384); uint32_t all = r32(from) & 255;
     for (uint32_t k = 0; all; k++, all >>= 1) if (all & 1) {
         const uint32_t o = from + 4 + 32 * k, have = S + 128 + 32 * k; uint32_t v[8]; for (int i = 0; i < 8; i++) v[i] = r32(o + 4 * i);
@@ -100,8 +121,11 @@ void textures(Fifo& f, uint32_t gx, uint32_t from) {
         texture(f, gx, o, k); w16(S + 16 + 4 * k, (v[2] & 1023) + 1); w16(S + 18 + 4 * k, (v[2] >> 10 & 1023) + 1); w32(S + 12, (r32(S + 12) | 2) & ~1u);
     }
     w8(LISTS, 1);
+    return place(f);
 }
-void palettes(Fifo& f, uint32_t gx, uint32_t from) {
+ALWAYS void textures(Fifo& f, uint32_t gx, uint32_t from) { back(f, textures_(place(f), gx, from)); }
+Place palettes_(Place at_, uint32_t gx, uint32_t from) {
+    TAKE;
     uint32_t valid = r16(S + 512); uint32_t all = r32(from) & 255;
     for (uint32_t k = 0; all; k++, all >>= 1) if (all & 1) {
         const uint32_t o = from + 4 + 12 * k, have = S + 416 + 12 * k; uint32_t a = r32(o); const uint32_t b = r32(o + 4), c = r32(o + 8);
@@ -111,7 +135,9 @@ void palettes(Fifo& f, uint32_t gx, uint32_t from) {
         a = (a & ~1023u) | (to & 1023); w32(region + 4, a); w32(region + 8, b); w32(region + 12, c); w32(o, a); w8(S + 384, r8(S + 384) & ~(1u << k));
     }
     w8(LISTS, 1);
+    return place(f);
 }
+ALWAYS void palettes(Fifo& f, uint32_t gx, uint32_t from) { back(f, palettes_(place(f), gx, from)); }
 
 // Fog: what the chip is given for it, by what it was made from the last time. 32: none
 struct Fogs { uint32_t from[6], to[5]; } s_fog[33];
@@ -129,8 +155,9 @@ void make(Fogs& o) {
     }
     o.to[0] = 238u << 24 | (bits(a) >> 12 & 0xFFFFF); o.to[1] = b; o.to[2] = e; o.to[3] = 241u << 24 | (kind & 7) << 21 | flat << 20 | (bits(c) >> 12 & 0xFFFFF); o.to[4] = 242u << 24 | o.from[5] >> 8;
 }
-void fog(Fifo& f, uint32_t gx, int32_t which) {
-    const uint32_t F = S + 2624, n = r32(F); if ((n & 3) == 3 && int32_t(r32(F + 4)) == which) return;
+Place fog_(Place at_, uint32_t gx, int32_t which) {
+    TAKE;
+    const uint32_t F = S + 2624, n = r32(F); if ((n & 3) == 3 && int32_t(r32(F + 4)) == which) return place(f);
     const bool any = which >= 0 && which < 32; const uint32_t o = F + 8 + 48 * uint32_t(which); uint32_t v[6] = {0, 0, 0, 0, 0, 0};
     if (any) { for (int i = 0; i < 6; i++) v[i] = r32(o + 4 * i);
         if (v[0]) { const uint32_t on = r8(o + 24), mid = r16(o + 26);
@@ -140,7 +167,9 @@ void fog(Fifo& f, uint32_t gx, int32_t which) {
     if (other) { for (int i = 0; i < 6; i++) k.from[i] = v[i]; make(k); }
     for (int i = 0; i < 5; i++) f.bp(k.to[i]);
     w16(gx + 2, 0); w32(F + 4, uint32_t(which)); w32(F, n | 3);
+    return place(f);
 }
+ALWAYS void fog(Fifo& f, uint32_t gx, int32_t which) { back(f, fog_(place(f), gx, which)); }
 
 // Two colours multiplied, 255 for one: a half and a 255th of the product, as the game rounds it
 inline uint32_t both(uint32_t a, uint32_t b) {
