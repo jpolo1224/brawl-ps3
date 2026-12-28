@@ -1006,11 +1006,17 @@ void Lift::run() {
     // a conditional branch reaches 32 KB. Among the pieces in the row those that do not get there jump to a jump, which stand
     // between them now and then; among the others the branch itself becomes two
     vector<char> far(ops.size(), 0); vector<u32> stubAt(ops.size(), 0); vector<vector<int>> pool(row.size());       // behind which piece of the row there are jumps, and to where
+    // Any other jump reaches 32 MB. Those that do not get there go by way of a jump in the middle of the program
+    std::map<int, u32> relay; size_t middle = 0; { u64 all = 0, h = 0; for (auto& r : row) for (int k = pieces[r].from; k < pieces[r].to; k++) all += ins[k].n;
+        for (size_t r = 0; r < row.size(); r++) { const Piece& P = pieces[row[r]]; for (int k = P.from; k < P.to; k++) h += ins[k].n; const Ins& last = ins[P.to - 1]; const Op* o = last.n ? &ops[last.first + last.n - 1] : nullptr;
+            if (h * 2 >= all && !P.hot && (P.link >= 0 || P.to >= N || (o && ((o->kind == 1 && !(o->w & 1)) || o->w == 0x4E800020 || o->w == 0x4E800420)))) { middle = r; break; } } }
+    auto near = [&](u32 here, u32 to) { const int64_t d = int64_t(to) - int64_t(here); return d <= 0x1FFFFFC && d >= -0x2000000; };
     for (bool more = true; more;) {
         more = false; u32 h = 0, since = 0; vector<int> waiting; for (auto& v : pool) v.clear();
         for (size_t r = 0; r < row.size(); r++) {
             const Piece& P = pieces[row[r]]; const u32 begin = h; for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; n.host = h; h += 4 * (n.n + (n.wide ? 2 : 0)); if (P.hot) for (int q = 0; q < n.n; q++) if (far[n.first + q]) waiting.push_back(int(n.first) + q); }
             if (P.link >= 0) h += 4;
+            if (r == middle) for (auto& e : relay) { e.second = h; h += 4; }
             since += h - begin; const bool goesOn = P.turned || (P.link < 0 && r + 1 < row.size() && row[r + 1] == row[r] + 1), lastHot = P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot);
             if (!waiting.empty() && ((since > 12000 && !goesOn) || lastHot)) {
                 std::map<int, u32> to; for (int q : waiting) { const int t = at(ops[q].to); auto e = to.find(t); if (e == to.end()) { e = to.emplace(t, h).first; pool[r].push_back(t); h += 4; } stubAt[q] = e->second; }
@@ -1020,19 +1026,26 @@ void Lift::run() {
         for (auto& P : pieces) for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; if (!n.wide) for (int q = 0; q < n.n; q++) { Op& o = ops[n.first + q]; if (o.kind != 2) continue; const int here = int(n.host + 4 * q);
             if (P.hot && far[n.first + q]) { if (int(stubAt[n.first + q]) - here > 32764) { far[n.first + q] = 0; n.wide = more = true; } continue; }
             const int d = int(ins[at(o.to)].host) - here; if (d > 32764 || d < -32768) { more = true; if (P.hot && !n.wide) far[n.first + q] = 1; else n.wide = true; } } }
+        auto reach = [&](u32 here, int t) { if (!near(here, ins[t].host) && relay.emplace(t, 0).second) more = true; };
+        for (auto& P : pieces) { for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; for (int q = 0; q < n.n; q++) { const Op& o = ops[n.first + q]; if (o.kind == 1 || (o.kind == 2 && n.wide)) reach(n.host + 4 * q, at(o.to)); } }
+            if (P.link >= 0) reach(ins[P.to - 1].host, P.link); }
     }
+    if (!relay.empty()) count["jumps in the middle for what is too far"] = int(relay.size());
+    auto jump = [&](u32 here, int t) { u32 to = ins[t].host; if (!near(here, to)) { auto e = relay.find(t); to = e == relay.end() ? here : e->second; if (e == relay.end() || !near(here, to)) bad("a jump that does not get there"); } return to - here & 0x03FFFFFCu; };
     auto put = [&](u32 w, int k) { out.push_back(w); from.push_back(k); };
     for (size_t r = 0; r < row.size(); r++) { const Piece& P = pieces[row[r]];
         for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; if (n.host != out.size() * 4) bad("a place is not where it was thought");
             for (int q = 0; q < n.n; q++) {
                 const Op& o = ops[n.first + q]; const u32 here = u32(out.size()) * 4; const int of = by[n.first + q];
                 if (!o.kind) put(o.w, of);
-                else if (o.kind == 1) put(o.w | (ins[at(o.to)].host - here & 0x03FFFFFCu), of);
+                else if (o.kind == 1) put(o.w | jump(here, at(o.to)), of);
                 else if (!n.wide) { put(o.w | ((far[n.first + q] ? stubAt[n.first + q] : ins[at(o.to)].host) - here & 0xFFFCu), of); if (far[n.first + q]) count["branch by way of a jump"]++; }
-                else { put((o.w & ~1u) | 8, of); put(0x48000008, of); put(0x48000000u | (o.w & 1) | (ins[at(o.to)].host - (here + 8) & 0x03FFFFFCu), of); count["far branch"]++; }
+                else { put((o.w & ~1u) | 8, of); put(0x48000008, of); put(0x48000000u | (o.w & 1) | jump(here + 8, at(o.to)), of); count["far branch"]++; }
             } }
-        if (P.link >= 0) put(0x48000000u | (ins[P.link].host - u32(out.size()) * 4 & 0x03FFFFFCu), P.to - 1);
-        for (int t : pool[r]) put(0x48000000u | (ins[t].host - u32(out.size()) * 4 & 0x03FFFFFCu), P.to - 1);
+        if (P.link >= 0) put(0x48000000u | jump(u32(out.size()) * 4, P.link), P.to - 1);
+        if (r == middle) for (auto& e : relay) put(0x48000000u | (e.second == out.size() * 4 && near(e.second, ins[e.first].host) ? ins[e.first].host - e.second & 0x03FFFFFCu : (bad("a jump in the middle does not get there"), 0u)), P.to - 1);
+        for (int t : pool[r]) put(0x48000000u | jump(u32(out.size()) * 4, t), P.to - 1);
         if (P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot)) count["bytes in the row of what runs"] = int(out.size()) * 4;
     }
+    for (const char* e : {"a jump that does not get there", "a jump in the middle does not get there"}) if (count.count(e)) { fprintf(stderr, "%s\n", e); exit(1); }
 }
