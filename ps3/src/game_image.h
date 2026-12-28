@@ -38,7 +38,7 @@ constexpr uint32_t R13 = 0x8059DF00u;
 constexpr Range START_TABLE = {0x80006420u, 0x800064E0u};
 // The Wii's processor can turn part of its cache into 16 KB of memory at 0xE0000000. Here that memory lies elsewhere for the
 // functions that use it: archives and models, and films.
-constexpr uint32_t LOCKED_CACHE = 0x93FF0000u, WII_LOCKED_CACHE = 0xE0000000u;
+constexpr uint32_t LOCKED_CACHE = 0x93700000u, WII_LOCKED_CACHE = 0xE0000000u;
 constexpr Range LOCKED_CACHE_USERS[] = {{0x800471A4u, 0x80047900u}, {0x801A3D68u, 0x801AE400u}, {0x8025F46Cu, 0x8025F800u}};
 // The game wipes the unused part of its main stack when it sets up threads. The shared block lies at the bottom of that
 // stack, so the stack ends above it: the place that makes the address, and the new end.
@@ -70,7 +70,6 @@ constexpr uint32_t INSIDE[] = {IDLE, IDLE_DONE, DISPATCH, DECREMENTER, RESCHEDUL
 // first (kernel.cpp: Waiting), where interrupts are taken. Found by tools-local/scan.py: they load, compare and go back
 constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u, 0x801D95CCu, 0x801D97D8u, 0x801D986Cu, 0x801DA5E8u, 0x801FB35Cu, 0x801FB428u, 0x801FB678u,
     0x801FC578u, 0x801FC5B4u, 0x801FC620u, 0x801FC65Cu, 0x801FEFD8u, 0x801FF01Cu, 0x80200E58u};
-constexpr uint32_t PICTURE_BEGINS = 0;  // behind the wait for the refresh (tools/lift: LIFT_TRACE)
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
 // Where the game walks along a list, the next things in it are asked for ahead of time: a PS3 waits some 450 steps for a line

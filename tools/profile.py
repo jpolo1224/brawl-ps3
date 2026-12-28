@@ -14,7 +14,7 @@ if len(sys.argv) > 2:
 S = sorted(starts); by = {}
 for i, v in enumerate(n):
     if not v: continue
-    a = 0x80004000 + 64 * i if i < 0x20000 else 0x81800000 + 64 * (i - 0x20000)
+    a = 0x80004000 + 64 * i if i < 0x30000 else 0x81800000 + 64 * (i - 0x30000)
     k = bisect.bisect_right(S, a + 32) - 1; f = S[k] if k >= 0 else a
     by.setdefault(f, [0, 0]); by[f][0] += v
 whole = sum(n); print('%.0f pictures, %.0f instructions each' % (pictures, whole / pictures)); so_far = 0

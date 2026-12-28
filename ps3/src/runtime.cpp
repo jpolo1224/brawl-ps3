@@ -166,9 +166,9 @@ void ps3_report_counts(double pictures) {
         }
         std::memset(c, 0, sizeof s_ours);
     }
-    // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time, the program's own and from 512 KB on the modules'
-    static unsigned part; char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 40);
-    if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(RAM_END), 1, 0x180000, f); std::fclose(f); std::memset(ram(RAM_END), 0, 0x180000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
+    // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time, the program's own and from 768 KB on the modules'
+    static unsigned part; char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 12);
+    if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(RAM_END), 1, 0x1C0000, f); std::fclose(f); std::memset(ram(RAM_END), 0, 0x1C0000); ps3_log("[count] profile %u\n", (part - 1) % 12); }
 }
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN, s_from;
 extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {

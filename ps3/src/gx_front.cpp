@@ -445,6 +445,10 @@ void housekeeping() {
             const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 24u << 20}, {"mem2", 0x90000000u, 64u << 20}};
             for (auto& m : parts) { char p[128]; std::sprintf(p, "/dev_hdd0/game/%s/USRDIR/debug/%s.bin", PS3_ID, m.name); if (FILE* f = std::fopen(p, "wb")) { std::fwrite(ram(m.from), 1, m.size, f); std::fclose(f); } }
             kernel_status(); ps3_log("[gx] the game's memory was written down\n"); }
+        // debug/touch.txt, with a program that writes down what it touches (tools/lift: LIFT_TRACE): the next two million places
+        {   static bool touch = false; uint32_t& next = at(CTX + 0x650);
+            if (asks == 1 && !touch && t - looked > TICKS && !std::remove(PS3_USRDIR "/debug/touch.txt")) { next = 0; touch = true; }
+            if (touch && next >= 0x7FFFF8) { touch = false; if (FILE* f = std::fopen(PS3_USRDIR "/debug/touch.bin", "wb")) { std::fwrite(ram(0x93800000u), 1, 8u << 20, f); std::fwrite(&next, 4, 1, f); std::fclose(f); } ps3_log("[gx] what was touched is written down\n"); } }
         if (asks == 1 && t - looked > TICKS) { looked = t; 
             // debug/trace.txt may hold the first shape to write down; debug/skip.txt holds the first and last + 1 of the shapes to leave out
             unsigned a = 0, b = 0; if (FILE* f = std::fopen("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/skip.txt", "r")) { if (std::fscanf(f, "%u %u", &a, &b) != 2) a = b = 0; std::fclose(f); }

@@ -358,9 +358,9 @@ void Lift::run() {
     // ---- second halves held in floats that nobody needs at the time, instead of in memory: a PS3 waits long for
     // something that was only just written. Only within a run of instructions without a jump.
     // LIFT_TRACE="<profiles>": the parts of the code that ran in those (tools/profile.py) write down where they are and which
-    // memory they touch, two million places from the beginning of a picture on at 0x93800000 (tools/cache.cpp reads them)
+    // memory they touch, two million places at 0x93800000 (debug/touch.txt has them begin anew: ps3/src/gx_front.cpp) (tools/cache.cpp reads them)
     std::vector<char> ran;
-    if (const char* list = getenv("LIFT_TRACE")) { ran.assign(0x1A000, 0); std::istringstream names(list); std::string one; while (names >> one) if (FILE* f = fopen(one.c_str(), "rb")) { uint8_t b[4]; if (fread(b, 1, 4, f) == 4) for (size_t n = 0; n < ran.size() && fread(b, 1, 4, f) == 4; n++) if (b[0] | b[1] | b[2] | b[3]) ran[n] = 1; fclose(f); } }
+    if (const char* list = getenv("LIFT_TRACE")) { ran.assign(0x70000, 0); std::istringstream names(list); std::string one; while (names >> one) if (FILE* f = fopen(one.c_str(), "rb")) { uint8_t b[4]; if (fread(b, 1, 4, f) == 4) for (size_t n = 0; n < ran.size() && fread(b, 1, 4, f) == 4; n++) if (b[0] | b[1] | b[2] | b[3]) ran[n] = 1; fclose(f); } }
     const bool tracing = !ran.empty(), counting = tracing || getenv("LIFT_COUNT") != nullptr;
     int half[32]; u32 dirty = 0, busy = 0; fill(half, half + 32, -1);
     bool r2fifo = false, fifo_now = false; int fifo_at = 0;  // r2 holds the place in the graphics fifo, this much behind
@@ -899,11 +899,10 @@ void Lift::run() {
         { const u32 h = u32(fout[k] >> 32); for (int r = 0; r < 32; r++) if (half[r] >= 0) { if (!(h >> r & 1)) { half[r] = -1; dirty &= ~(1u << r); } else if (ends) { if (dirty >> r & 1) { buf.push_back({stfd(half[r], ctx::PS1 + 8 * r), 0, 0}); count["second half to memory"]++; } half[r] = -1; dirty &= ~(1u << r); } } }
         if (counting) {
             auto made = std::move(buf); buf.clear();
-            const size_t line = (ins[k].at - 0x80004000u) >> 6;
+            const size_t line = ins[k].at < 0x81800000u ? (ins[k].at - 0x80004000u) >> 6 : 0x30000u + ((ins[k].at - 0x81800000u) >> 6);
             if (tracing && line < ran.size() && ran[line]) {
                 const int keep = ctx::BASE + 0x640, next = ctx::BASE + 0x650; auto o = [&](u32 w) { buf.push_back({w, 0, 0}); };
                 auto put = [&](u32 one, u32 two) { o(Df(62, 3, 13, keep)); o(one); if (two) o(two); o(Df(32, 2, 13, next)); o(Df(25, 2, 2, int(0x9380))); o(Df(36, 3, 2, 0)); o(Df(14, 2, 2, 4)); o(21u << 26 | 2u << 21 | 3u << 16 | 8u << 11 | 29u << 6 | 29u << 1); o(31u << 26 | 2u << 21 | 3u << 16 | 2u << 11 | 40u << 1); o(21u << 26 | 2u << 21 | 2u << 16 | 9u << 6 | 29u << 1); o(Df(36, 2, 13, next)); o(Df(58, 3, 13, keep)); };
-                if (ins[k].at == game::PICTURE_BEGINS) { o(Df(14, 2, 0, 0)); o(Df(36, 2, 13, next)); }
                 if (ins[k].leader) { const u32 a = ins[k].at & 0x7FFFFFFFu; put(Df(15, 3, 0, int(a >> 16)), Df(24, 3, 3, int(a & 0xFFFF))); }
                 const bool pairs = i.op == 56 || i.op == 57 || i.op == 60 || i.op == 61, two = i.op == 31 && touches(i.x);
                 if ((pairs || (i.op >= 32 && i.op < 56) || two) && i.a != 1 && i.a != 2 && i.a != 13 && (i.a || two)) {
@@ -916,7 +915,7 @@ void Lift::run() {
                 add(0, n);
                 // and where: one number for every 64 bytes of the game's code (ps3/src/runtime.cpp writes them to a file)
                 {   // the program's own code first, the modules' from 512 KB on
-                    const u32 a0 = ins[k].at, to = game::IMAGE_END + (a0 < 0x81800000u ? ((a0 - 0x80004000u) >> 6) * 4 : 0x80000u + ((a0 - 0x81800000u) >> 6) * 4); const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
+                    const u32 a0 = ins[k].at, to = game::IMAGE_END + (a0 < 0x81800000u ? ((a0 - 0x80004000u) >> 6) * 4 : 0xC0000u + ((a0 - 0x81800000u) >> 6) * 4); const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
                     buf.push_back({Df(62, 3, 13, keep), 0, 0}); buf.push_back({Df(14, 3, 0, 0), 0, 0}); buf.push_back({Df(25, 3, 3, hi), 0, 0});
                     buf.push_back({Df(32, 2, 3, lo), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 3, lo), 0, 0}); buf.push_back({Df(58, 3, 13, keep), 0, 0});
                 }
