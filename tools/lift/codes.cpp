@@ -171,6 +171,15 @@ bool Lift::codes(const vector<CodeList>& lists) {
     // addresses of code: put together by lis and ori in the lists' code, and in what the lists write into memory
     for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a); if (w >> 26 != 24) continue; const u32 s = w >> 21 & 31;
         for (u32 q = a - 4; q >= r.from && q + 64 > a; q -= 4) { const u32 p = word(q); if (p >> 26 == 15 && (p >> 21 & 31) == s && !(p >> 16 & 31)) { const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && code(v)) entries.insert(v); break; } } }
+    // words among the game's code that the lists' code loads or stores at an address known here
+    for (auto& r : all) { std::map<u32, u32> reg; for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w))); auto of = reg.find(s);
+        if (op == 15 && !s) { reg[d] = w << 16; continue; }
+        if (op == 14 && s && of != reg.end()) { reg[d] = of->second + low; continue; }
+        if (op == 24) { auto o = reg.find(d); if (o != reg.end()) reg[s] = o->second | (w & 0xFFFF); else reg.erase(s); continue; }
+        if (op >= 32 && op < 56) { if (of != reg.end()) { const u32 v = of->second + low; if (v < 0x81800000u && code(v)) numbers.insert(v & ~3u); if (op & 1 && op != 47) reg.erase(s); } if (op < 36 || (op >= 40 && op < 44)) reg.erase(d); continue; }
+        if (op == 18 && w & 1) { for (u32 q = 0; q < 13; q++) reg.erase(q); continue; }
+        if (op == 14 || op == 7 || op == 8 || op == 12 || op == 13) reg.erase(d); else if (op == 31 || op == 20 || op == 21 || op == 23 || (op >= 25 && op < 30)) { reg.erase(d); reg.erase(s); } } }
+    if (!numbers.empty()) { printf("numbers kept among the code:"); for (u32 v : numbers) printf(" %08X", v); puts(""); }
     // who has called: a piece may compare the way back with the address after some call. Ours leads back to the PS3's code
     for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) {
         const u32 w = word(a), s = w >> 21 & 31; if (w >> 26 != 24 || (w >> 16 & 31) != s || a == r.from) continue; const u32 p = word(a - 4), v = p << 16 | (w & 0xFFFF); if (p >> 26 != 15 || (p >> 21 & 31) != s || (p >> 16 & 31) || (v & 3) || !code(v) || !code(v - 4)) continue;

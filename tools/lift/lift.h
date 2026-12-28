@@ -61,6 +61,7 @@ struct Lift {
     std::map<uint32_t, uint32_t> tables;              // a mflr there gets this address: codes.cpp
     std::map<uint32_t, uint32_t> callers;             // a lis and ori there put together the address code goes back to, for a comparison
     std::vector<game::Range> lists;                   // where a mod's code lists and what they lay into memory are
+    std::set<uint32_t> numbers;                       // words among the code that a mod's code reads or writes: it keeps numbers there
     std::set<uint32_t> silent;                        // of `entries`, those the console is not told of
     std::vector<game::Range> laid;                    // code of the lists' that lies in the game's memory
     void run();

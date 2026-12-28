@@ -226,6 +226,7 @@ void Lift::run() {
             if (p.op != 15 || p.a || p.d != i.a) continue; const u32 v = (u32(p.imm) << 16) + i.imm; const int t = v & 3 ? -1 : at(v);
             if (t > 0 && (ins[t - 1].at + 4 != ins[t].at || ends(t - 1)) && entries.insert(v).second) { count["function found by a lis far away"]++; if (getenv("FAR")) fprintf(stderr, "far %08x from %08x\n", v, ins[k].at); } } } }
     for (u32 a : unseen) if (entries.insert(a).second) silent.insert(a);
+    silent.insert(numbers.begin(), numbers.end());
     // data among the code, and the empty words between functions
     for (auto e = entries.begin(); e != entries.end();) if ((*e >= game::START_TABLE.from && *e < game::START_TABLE.to) || (at(*e) >= 0 && !word(*e))) e = entries.erase(e); else ++e;
     for (auto& h : hle) entries.insert(h.first);
