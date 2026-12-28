@@ -21,6 +21,8 @@ void online_pad(int channel, uint8_t record[12]) ONLINE_MAY;     // the record o
 int online_motor(int channel) ONLINE_MAY;                        // whose controller shakes, -1: nobody's
 void online_stop() ONLINE_MAY;
 
+bool online_on();                                                // it is there and has started: the pads are read before that
+
 // ---- what it asks us
 uint8_t* online_ram(uint32_t address, uint32_t size);            // nothing when not all of it is memory
 uint64_t online_ticks();                                         // the game's clock

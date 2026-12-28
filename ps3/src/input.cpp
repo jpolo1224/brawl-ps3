@@ -114,13 +114,13 @@ void online_local_pad(int i, uint8_t* r) {
 GAME_FUNCTION(0x80215FC4, PADRead) {
     uint32_t can = 0;
     for (uint32_t i = 0; i < 4; i++) {
-        uint8_t* const r = ram(c.gpr[3] + 12 * i); online_local_pad(int(i), r); if (online_pad) online_pad(int(i), r);
+        uint8_t* const r = ram(c.gpr[3] + 12 * i); online_local_pad(int(i), r); if (online_on()) online_pad(int(i), r);
         if (r[10] != 0xFF) can |= 0x80000000u >> i;
     }
     GIVE(can)
 }
 GAME_FUNCTION(0x802162A4, PADControlMotor) {
-    const int n = c.gpr[3] < 4 ? online_motor ? online_motor(int(c.gpr[3])) : int(c.gpr[3]) : -1; if (n >= 0 && n < 4) s_players[n].motor = c.gpr[4] == 1;
+    const int n = c.gpr[3] < 4 ? online_on() ? online_motor(int(c.gpr[3])) : int(c.gpr[3]) : -1; if (n >= 0 && n < 4) s_players[n].motor = c.gpr[4] == 1;
     return false;
 }
 

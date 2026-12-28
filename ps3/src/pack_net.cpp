@@ -46,6 +46,7 @@ template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) 
 STOP(0, "MainLoop", top); STOP(1, "MainLoopElapsed", elapsed); STOP(2, "MainLoopSteps", steps); STOP(3, "MainLoopFrameEnd", tell<online_frame_end>); STOP(4, "MainLoopEnd", tell<online_loop_end>);
 STOP(5, "PadsRead", tell<online_pads_read>); STOP(6, "PadsDone", tell<online_pads_done>); STOP(7, "MatchMade", tell<online_match_made>); STOP(8, "StageFile", tell<online_stage_file>);
 }
+bool online_on() { return s_on; }
 const uint32_t ONLINE_TICKS = uint32_t(TICKS);
 uint8_t* online_ram(uint32_t a, uint32_t n) { if (a < 0x20000000u) a |= 0x80000000u; else if (a >= 0xC0000000u) a -= 0x40000000u; return inRam(a, n ? n : 1) ? ram(a) : nullptr; }
 uint64_t online_ticks() { return ticks() + (uint64_t(at(DATE)) << 32); }

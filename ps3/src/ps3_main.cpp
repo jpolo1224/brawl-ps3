@@ -19,6 +19,7 @@
 SYS_PROCESS_PARAM(1001, 0x100000)
 extern "C" { extern FILE *ps3_log_err, *ps3_log_out; void ps3_call_game(uint32_t address, CpuContext*); }  // ps3/compat/ps3compat.c, glue.S
 void kernel_start();
+void ps3_free_memory(unsigned* system, unsigned* own);
 namespace {
 size_t readTo(const char* name, uint8_t* to, size_t room) {
     char path[256]; snprintf(path, sizeof path, PS3_USRDIR "/disc/%s", name);
@@ -27,11 +28,15 @@ size_t readTo(const char* name, uint8_t* to, size_t room) {
     if (n > room || fread(to, 1, n, in) != n) ps3_fatal("cannot read %s", path);
     fclose(in); return n;
 }
+// Files are read here on their way: this part of the game's memory is empty until it starts, and room of our own for it would
+// lie between what the drawing takes meanwhile and be lost for good
+constexpr uint32_t SPARE = 0x91000000u;
 void loadGame() {
-    constexpr size_t MOST = 9 << 20; std::unique_ptr<uint8_t[]> file(new uint8_t[MOST]);
+    constexpr size_t MOST = 9 << 20; uint8_t* const file = ram(SPARE);
     game::Image im{}; im.mem = ram(game::MEM1);
-    const size_t n = readTo("sys/main.dol", file.get(), MOST);
-    if (!game::load_dol(im, file.get(), n)) ps3_fatal("%s", im.error);
+    const size_t n = readTo("sys/main.dol", file, MOST);
+    if (!game::load_dol(im, file, n)) ps3_fatal("%s", im.error);
+    std::memset(file, 0, n);
     ps3_fill_places(game::MEM1, 0x80406800u);  // each module's when the game links it (modules.cpp)
 }
 // What a Wii leaves at the bottom of its memory for the game
@@ -39,8 +44,8 @@ void lowMemory() {
     readTo("sys/boot.bin", ram(0x90000000u), 0x1000); std::memcpy(ram(0x80000000u), ram(0x90000000u), 32); std::memset(ram(0x90000000u), 0, 0x1000);
     const uint32_t revision = at(0x80000004u) & 0xFFFFu;
     if (std::memcmp(ram(0x80000000u), "RSBE01", 6) || revision != 2) ps3_fatal("this is not the disc this program is made for (USA, revision 2)");
-    std::unique_ptr<uint8_t[]> fst(new uint8_t[2 << 20]); const uint32_t n = uint32_t(readTo("sys/fst.bin", fst.get(), 2 << 20)), at_ = (0x81800000u - n) & ~31u, info = at_ - 0x2000;
-    std::memcpy(ram(at_), fst.get(), n); readTo("sys/bi2.bin", ram(info), 0x2000);
+    uint8_t* const fst = ram(SPARE); const uint32_t n = uint32_t(readTo("sys/fst.bin", fst, 2 << 20)), at_ = (0x81800000u - n) & ~31u, info = at_ - 0x2000;
+    std::memcpy(ram(at_), fst, n); std::memset(fst, 0, n); readTo("sys/bi2.bin", ram(info), 0x2000);
     // The game measures time with the processor's clock, which on a PS3 runs at 79.8 MHz: four times that is the bus it is told of
     const uint32_t bus = uint32_t(TICKS) * 4;
     const uint32_t list[][2] = {
@@ -60,15 +65,18 @@ void lowMemory() {
 void* watch(void*) {
     for (unsigned s = 1;; s++) { sleep(1); if (s == 3 || s == 8 || s == 20 || s == 40 || s % 60 == 0) kernel_status(); }
 }
+void say_free(const char* when) { unsigned system, own; ps3_free_memory(&system, &own); ps3_log("[ps3] %s: %u KB of memory not taken, %u KB free in what was\n", when, system, own); }
 void* run(void*) {
-    ps3_start_runtime();
+    ps3_start_runtime(); say_free("at the start");
     if (!ps3_map_memory()) return nullptr;
+    say_free("with the game's memory");
     if (!import_files()) ps3_quit("no game to play");
     std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
-    settings_load(); gx::start(); menu_choose(versions);
+    settings_load(); gx::start(); say_free("with the drawing"); menu_choose(versions);
     loadGame(); ps3_start_shared_block(); lowMemory();
     ps3_log("[ps3] the game is in memory\n");
     if (pack_start) pack_start();
+    say_free("with the pack");
     kernel_start(); hw_start(); ios_start();
     pthread_t w; pthread_create(&w, nullptr, watch, nullptr);
     static CpuContext cpu; cpu.gpr[1] = 0x817C0000u;
