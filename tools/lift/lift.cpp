@@ -915,8 +915,8 @@ void Lift::run() {
                 int n = 1; while (k + n < N && !ins[k + n].leader && n < 4000) n++;
                 add(0, n);
                 // and where: one number for every 64 bytes of the game's code (ps3/src/runtime.cpp writes them to a file)
-                if (ins[k].at < 0x80406800u) {
-                    const u32 to = 0x81890000u + ((ins[k].at - 0x80004000u) >> 6) * 4; const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
+                {   // the program's own code first, the modules' from 512 KB on
+                    const u32 a0 = ins[k].at, to = game::IMAGE_END + (a0 < 0x81800000u ? ((a0 - 0x80004000u) >> 6) * 4 : 0x80000u + ((a0 - 0x81800000u) >> 6) * 4); const int lo = int16_t(to), hi = int((to - u32(lo)) >> 16), keep = ctx::BASE + 0x640;
                     buf.push_back({Df(62, 3, 13, keep), 0, 0}); buf.push_back({Df(14, 3, 0, 0), 0, 0}); buf.push_back({Df(25, 3, 3, hi), 0, 0});
                     buf.push_back({Df(32, 2, 3, lo), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 3, lo), 0, 0}); buf.push_back({Df(58, 3, 13, keep), 0, 0});
                 }

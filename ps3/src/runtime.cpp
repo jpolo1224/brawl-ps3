@@ -64,7 +64,7 @@ bool ps3_map_memory() {
     uint32_t got = 0;
     // 512 MB of addresses that start at a multiple of 2 GB: only 0x80000000 fits
     { lv2syscall4(330, 0x20000000, 0x400 | 0xF, 0x80000000u, uint64_t(uintptr_t(&got))); if (int32_t(p1) || got != 0x80000000u) { ps3_log("[ps3] no addresses at 0x80000000: %x, got %x\n", unsigned(p1), unsigned(got)); return false; } }
-    return share(0x80000000u, (RAM_END - 0x80000000u) + (1u << 20)) /* the last one is for counting: ps3_report_counts */ && share(0x90000000u, 64u << 20) && share(0x9C000000u, 6u << 20);  // the last: gx_front.cpp
+    return share(0x80000000u, (RAM_END - 0x80000000u) + (2u << 20)) /* the last two are for counting: ps3_report_counts */ && share(0x90000000u, 64u << 20) && share(0x9C000000u, 6u << 20);  // the last: gx_front.cpp
 }
 // The word at every place the game's code can jump to holds where that code went.
 void ps3_fill_places(uint32_t from, uint32_t to) {
@@ -166,9 +166,9 @@ void ps3_report_counts(double pictures) {
         }
         std::memset(c, 0, sizeof s_ours);
     }
-    // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time
+    // for tools/profile.py: the number of pictures, then a count for every 64 bytes of code since the last time, the program's own and from 512 KB on the modules'
     static unsigned part; char name[96]; snprintf(name, sizeof name, PS3_USRDIR "/debug/profile-%u.bin", part++ % 40);
-    if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(RAM_END), 1, 0x68000, f); std::fclose(f); std::memset(ram(RAM_END), 0, 0x68000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
+    if (FILE* f = std::fopen(name, "wb")) { const float n = float(pictures); std::fwrite(&n, 4, 1, f); std::fwrite(ram(RAM_END), 1, 0x180000, f); std::fclose(f); std::memset(ram(RAM_END), 0, 0x180000); ps3_log("[count] profile %u\n", (part - 1) % 40); }
 }
 static uint32_t s_seen[4096 / 32], s_last[16], s_lastN, s_from;
 extern "C" uint32_t ps3_hle_dispatch(uint32_t i, CpuContext* c) {

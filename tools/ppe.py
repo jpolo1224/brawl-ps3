@@ -65,13 +65,14 @@ tot = collections.Counter(); why = collections.Counter(); byb = {}; fn = {}
 lead = [h & 1 for h in host]; host = [h // 4 for h in host]; K = len(at)
 # a block's count was added where the block begins; blocks that begin in the same 64 bytes share theirs
 size = collections.Counter(); begin = []; b = 0
+slot = lambda a: (a - 0x80004000) >> 6 if a < 0x81800000 else 0x20000 + ((a - 0x81800000) >> 6)  # the modules' behind the program's (ps3/src/runtime.cpp)
 for k in range(K):
     if lead[k] or k and at[k] != at[k - 1] + 4: b = k
     begin.append(b)
-    if at[b] < 0x80663000: size[(at[b] - 0x80004000) >> 6] += 1
+    size[slot(at[b])] += 1
 freq = [0.0] * K
 for k in range(K):
-    if at[begin[k]] < 0x80663000: q = (at[begin[k]] - 0x80004000) >> 6; freq[k] = prof[q] / size[q] / pics if prof[q] else 0.0
+    q = slot(at[begin[k]]); freq[k] = prof[q] / size[q] / pics if prof[q] else 0.0
 lhs = collections.Counter(); ins = 0; k = 0; per = {}
 # functions of ours stand in for these (game::FAST, own.S): the game's own code behind them never runs
 import re
