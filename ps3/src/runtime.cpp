@@ -259,6 +259,11 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
             return;
         }
     }
+    if (op == 31 && (x == 533 || x == 597 || x == 661 || x == 725)) {  // a row of bytes, as many as the instruction or a register says
+        const bool reg = x == 533 || x == 661; const uint32_t e = (a ? ra : 0) + (reg ? rb : 0), n = reg ? c->xer & 0x7F : b ? b : 32;
+        for (uint32_t k = 0; k < n; k++) { const uint32_t r = (d + k / 4) & 31, s = 24 - 8 * (k & 3); if (x < 600) c->gpr[r] = (k & 3 ? c->gpr[r] : 0) | uint32_t(at<uint8_t>(e + k)) << s; else at<uint8_t>(e + k) = uint8_t(c->gpr[r] >> s); }
+        return;
+    }
     if ((op == 31 || op == 4) && x == 1014) { std::memset(ram(((a ? ra : 0) + rb) & ~31u), 0, 32); return; }
     if (op == 31 && x == 467) { kernel_decrement(c->gpr[d]); return; }
     if (op == 31 && (x == 210 || x == 242 || x == 310 || x == 438)) return;  // segment registers: nothing here uses them

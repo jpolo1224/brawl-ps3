@@ -172,6 +172,7 @@ u32 g_moves(u32 w, bool sets) {
         case 28: case 60: case 444: case 316: case 412: case 476: case 284: case 124: case 24: case 536: case 792: return sets ? A : X | B; case 824: case 26: case 954: case 922: return sets ? A : X;
         case 0: case 32: case 4: return sets ? 0 : A | B; case 19: case 339: case 371: case 83: return sets ? X : 0; case 144: case 467: case 146: return sets ? 0 : X;
         case 54: case 86: case 278: case 246: case 470: case 982: case 1014: return sets ? 0 : A0 | B; case 598: case 854: return 0;
+        case 597: case 725: { u32 m = 0; const int n = ((w >> 11 & 31 ? w >> 11 & 31 : 32) + 3) / 4; for (int q = 0; q < n; q++) m |= 1u << ((w >> 21) + q & 31); return (w >> 1 & 0x3FF) == 597 ? sets ? m : A0 : sets ? 0 : A0 | m; }
         case 266: case 40: case 235: case 75: case 11: case 491: case 459: case 10: case 138: case 8: case 136: return sets ? X : A | B; case 104: case 202: case 234: case 200: case 232: return sets ? X : A;
     }
     return sets ? 0 : ~0u;
@@ -747,6 +748,9 @@ void Lift::run() {
             case 20: sum(); E(Xf(31, i.d, 0, 2, 20)); set(i.d, true); break;
             case 150: sum(); E(w & 0xFFE007FFu & ~0x1F0000u & ~0xF800u | 2u << 11); break;
             case 54: case 86: case 278: case 246: case 470: case 982: note("cache instruction dropped"); break;
+            case 597: case 725: { const int n = i.b ? i.b : 32; if (n & 3 || !i.a) { trap("a row of bytes"); break; } need(i.a);  // a row of words by the number of bytes
+                for (int q = 0; q < n / 4; q++) { const unsigned r = (i.d + q) & 31; E(Df(i.x == 597 ? 32 : 36, r, i.a, 4 * q)); if (i.x == 597) set(r, true, true); } break; }
+            case 533: case 661: trap("a row of bytes"); if (i.x == 533) for (int r = 0; r < 32; r++) if (r != 1 && r != 2 && r != 13) set(r, true, true); break;
             case 1014: trap("dcbz"); break;
             case 598: case 854: E(w); break;
             case 0: case 32: if (w >> 21 & 1) bad("64-bit compare"); if (i.a == 2 || i.b == 2) uses2(2); E(w); break;
@@ -777,7 +781,7 @@ void Lift::run() {
                     E(Xf(31, i.d, a, b, i.x)); set(i.d, false); lt(i.d, 0, i.rc); note("carry"); break; }
                 case 202: case 234: case 200: case 232: if (oe) bad("overflow bit"); E(extsw(2, i.a)); E(Xf(31, i.d, 2, 0, i.x)); set(i.d, false); lt(i.d, 0, i.rc); note("carry"); break;
                 case 266: case 40: case 235: case 75: case 11: case 491: case 459: case 104: {
-                    if (oe) bad("overflow bit"); if (i.a == 2 || (i.b == 2 && x9 != 104)) bad("r2 in a calculation");
+                    if (oe) bad("overflow bit"); if (i.a == 2 || (i.b == 2 && x9 != 104)) { uses2(2); note("r2 in a calculation"); }
                     E(w & ~1u); set(i.d, false); lt(i.d, 0, i.rc); break; }
                 default: {
                     bool S = isclean(i.d), B = isclean(i.b), c = false;
