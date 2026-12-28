@@ -168,8 +168,9 @@ bool Lift::codes(const vector<CodeList>& lists) {
     }
     if (n) puts("");
     auto code = [&](u32 a) { for (int k = 0; k < im.codes; k++) if (a >= im.code[k].from && a < im.code[k].to) return true; return false; };
-    // addresses of code: put together by lis and ori in the lists' code, and in what the lists write into memory
-    for (auto& r : all) for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a); if (w >> 26 != 24) continue; const u32 s = w >> 21 & 31;
+    // addresses of code: put together by lis and ori in the lists' code, in what the lists write into memory, and in plug-ins
+    vector<game::Range> every = all; for (int k = 0; k < im.codes; k++) every.push_back({im.code[k].from, im.code[k].to});
+    for (auto& r : every) for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a); if (w >> 26 != 24) continue; const u32 s = w >> 21 & 31;
         for (u32 q = a - 4; q >= r.from && q + 64 > a; q -= 4) { const u32 p = word(q); if (p >> 26 == 15 && (p >> 21 & 31) == s && !(p >> 16 & 31)) { const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && code(v)) entries.insert(v); break; } } }
     // words among the game's code that the lists' code loads or stores at an address known here
     for (auto& r : all) { std::map<u32, u32> reg; for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w))); auto of = reg.find(s);
