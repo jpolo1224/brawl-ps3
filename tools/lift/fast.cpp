@@ -21,7 +21,7 @@ struct Words { uint8_t b[16]; Words(u32 a, u32 b_, u32 c, u32 d) { u32 v[4] = {a
 #include "../../out/lift/fast_math_host.inc"
 }
 u32 fast_concat(u32 a, u32 b, u32 c) { return second::fast_concat(a, b, c); } u32 fast_inverse(u32 a, u32 b, u32 c) { return second::fast_inverse(a, b, c); }
-u32 fast_echo(u32 a, u32 b) { return second::fast_echo(a, b); } u32 fast_blend(u32 a, u32 b, u32 c, u32 d) { return second::fast_blend(a, b, c, d); } u32 fast_angles(u32 a, float x, float y, float z) { return second::fast_angles(a, x, y, z); }
+u32 fast_echo(u32 a, u32 b) { return second::fast_echo(a, b); } u32 fast_delay(u32 a, u32 b) { return second::fast_delay(a, b); } u32 fast_blend(u32 a, u32 b, u32 c, u32 d) { return second::fast_blend(a, b, c, d); } u32 fast_angles(u32 a, float x, float y, float z) { return second::fast_angles(a, x, y, z); }
 float fast_key4(u32 a, float t) { return second::fast_key4(a, t); } float fast_key6(u32 a, float t) { return second::fast_key6(a, t); }
 u32 fast_turn(u32 a, u32 b, u32 c) { return second::fast_turn(a, b, c); } u32 fast_normals(u32 a, u32 b, u32 c) { return second::fast_normals(a, b, c); } u32 fast_project(u32 a, u32 b, u32 c) { return second::fast_project(a, b, c); } u32 fast_concats(u32 a, u32 b, u32 c, u32 d) { return second::fast_concats(a, b, c, d); }
 
@@ -30,7 +30,7 @@ static u32 o32(u32 a) { return __builtin_bswap32(*(u32*)ram(a)); }
 // The echo, blended bones, three angles and the keys of an animation: made-up ones, through the game's own instructions and ours
 static int more_test(Lift& L, int runs) {
     static vector<u32> none; int bad = 0; const u32 B = 0x80C00000u; double worst = 0;
-    for (int f : {14, 15, 16, 17, 13}) { long long steps = 0; for (int n = 0; n < (f == 13 ? runs / 8 + 2 : runs); n++) {
+    for (int f : {14, 15, 16, 17, 13, 18}) { long long steps = 0; for (int n = 0; n < (f == 13 || f == 18 ? runs / 8 + 2 : runs); n++) {
         u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
         fill(M.begin(), M.end(), 0); G.assign(&L.mem[0x400000], &L.mem[0x600000]);
         auto w32 = [&](u32 a, u32 v) { v = __builtin_bswap32(v); memcpy(ram(a), &v, 4); }; auto num = [&](u32 a, float x) { u32 v; memcpy(&v, &x, 4); w32(a, v); }; auto w16 = [&](u32 a, u32 v) { *ram(a) = v >> 8; *ram(a + 1) = v; };
@@ -44,11 +44,14 @@ static int more_test(Lift& L, int runs) {
             for (int k = 0; k < 2; k++) { const u32 size = 40 + rnd(300); w32(b + 184 + 4 * k, size); idx(176 + 4 * k, size); for (int s = 0; s < 3; s++) w32(b + 152 + 8 * s + 4 * k, line(size, 0)); }
             for (int o : {248, 264, 300, 308, 320, 324}) num(b + o, rnd(1000) * 0.001f); if (n % 9 == 8) w32(b + 268, 1 + rnd(3));
             for (int o : {312, 316}) if (rnd(2)) { const u32 l = B + 0x400 + 4 * (o - 312); w32(b + o, l); for (int i = 0; i < 3; i++) w32(l + 4 * i, line(96, 1)); } }
+        if (f == 18) { a = B + 0x100; b = B + 0x200; u32 to = B + 0x1000; auto line = [&](u32 size) { const u32 at = to, big = rnd(4); for (u32 i = 0; i < size; i++) w32(at + 4 * i, big ? rnd(60000) - 30000 : u32(q = mix(q))); to += 4 * size + 32 * rnd(3); return at; };
+            for (int k = 0; k < 3; k++) { const u32 size = 1 + rnd(rnd(3) ? 900 : 120); w32(a + 4 * k, line(96)); w32(b + 4 * k, line(size)); w32(b + 12 + 4 * k, rnd(size)); w32(b + 24 + 4 * k, size); for (int o : {36, 48}) w32(b + o + 4 * k, rnd(5) ? rnd(129) : u32(q = mix(q))); }
+            if (n % 9 == 8) w32(b + 60, 1 + rnd(3)); }
         if (f == 14) { a = B + 0x4000; b = B + 0x1000; c = B + 0x100; d = B + 0x8000; const u32 m = B + 0x10000, dict = 0x40; w32(c, m); w32(m + 20, dict); for (u32 i = 0; i < 8; i++) { w32(m + dict + 20 + 16 * (i + 1), 0x200 + i * 0x100); for (int k = 0; k < 12; k++) num(m + dict + 0x200 + i * 0x100 + 160 + 4 * k, some()); }
             for (u32 i = 0; i < 60; i++) { w32(b + 4 * i, rnd(16) << 28 | rnd(256)); for (int k = 0; k < 12; k++) { num(a + 48 * i + 4 * k, some()); num(game::BLEND_WORK + 48 * i + 4 * k, some()); } }
             u32 p = d; for (int k = 1 + rnd(12); k; k--) { if (rnd(2)) { *ram(p) = 2; w16(p + 1, rnd(60)); w16(p + 3, rnd(8)); p += 5; } else { const u32 many = rnd(9); *ram(p) = 3; w16(p + 1, rnd(60)); *ram(p + 3) = many; p += 4; for (u32 j = 0; j < many; j++, p += 6) { w16(p, rnd(60)); float v = rnd(1000) * 0.001f; u32 bits_; memcpy(&bits_, &v, 4); w16(p + 2, bits_ >> 16); w16(p + 4, bits_); } } } *ram(p) = 1; }
         if (f == 15) { a = B + 0x100; auto angle = [&] { const int k = rnd(12); return k == 0 ? 0.0f : k == 1 ? 65536.0f : k == 2 ? -65536.0f : k == 3 ? float(rnd(300000)) : k == 4 ? float(rnd(256)) : some() * 500; }; x = angle(); y = angle(); z = angle(); }
-        if (f >= 16) { a = B + 0x100; const u32 size = f == 16 ? 4 : 6; u32 count = 2 + rnd(rnd(3) ? 10 : 60); int t = rnd(rnd(2) ? 3 : 20) * (f == 16 ? 1 : 32); vector<int> ts; for (u32 i = 0; i < count && t < (f == 16 ? 256 : 32000); i++) { ts.push_back(t); t += f == 16 ? 1 + rnd(9) : 1 + rnd(400); } count = ts.size(); w16(a, count);
+        if (f == 16 || f == 17) { a = B + 0x100; const u32 size = f == 16 ? 4 : 6; u32 count = 2 + rnd(rnd(3) ? 10 : 60); int t = rnd(rnd(2) ? 3 : 20) * (f == 16 ? 1 : 32); vector<int> ts; for (u32 i = 0; i < count && t < (f == 16 ? 256 : 32000); i++) { ts.push_back(t); t += f == 16 ? 1 + rnd(9) : 1 + rnd(400); } count = ts.size(); w16(a, count);
             if (count < 2) continue; const float unit = f == 16 ? 1 : 32; num(a + 4, 1.0f / ((ts.back() - ts[0]) / unit)); num(a + 8, some()); num(a + 12, some());
             for (u32 i = 0; i < count; i++) if (f == 16) w32(a + 16 + size * i, u32(ts[i]) << 24 | rnd(4096) << 12 | rnd(4096)); else { w16(a + 16 + size * i, ts[i]); w16(a + 18 + size * i, rnd(65536)); w16(a + 20 + size * i, rnd(65536)); }
             const int k = rnd(8); x = k == 0 ? ts[rnd(count)] / unit : k == 1 ? -1.0f * rnd(4) : k == 2 ? ts.back() / unit + rnd(9) : k == 3 ? ts[0] / unit - 0.25f : ts[0] / unit + (ts.back() - ts[0]) / unit * (rnd(100000) / 100000.0f); }
@@ -57,8 +60,8 @@ static int more_test(Lift& L, int runs) {
         for (int i = 0; i < 32; i++) { R.g.r[i] = 0x1000 + i; R.g.f[i] = R.g.p[i] = i; } R.g.cr = 0; R.g.ca = 0; R.g.ctr = 0; R.g.gk = 0xFF; const u32 kinds[8] = {0, 0, 0x40004, 0x50005, 0x60006, 0x70007, 0x5070507, 0x8070807}; for (int i = 0; i < 8; i++) R.g.gq[i] = kinds[i];
         R.g.r[1] = 0x80CF0000u; R.g.r[2] = game::SDA2; R.g.r[13] = game::SDA; R.g.lr = 0x80000100u; R.g.r[3] = a; R.g.r[4] = b; R.g.r[5] = c; R.g.r[6] = d; R.g.f[1] = R.g.p[1] = x; R.g.f[2] = R.g.p[2] = y; R.g.f[3] = R.g.p[3] = z;
         u32 pc = game::FAST[f]; try { while (pc != 0x80000100u) { pc = R.guest(pc); R.gw.clear(); steps++; } } catch (Bad& e) { printf("%d: %s at %08X\n", f, e.s.c_str(), pc); return 1; }
-        float mine = 0; if (f == 13) fast_echo(a, b); if (f == 14) fast_blend(a, b, c, d); if (f == 15) fast_angles(a, x, y, z); if (f == 16) mine = fast_key4(a, x); if (f == 17) mine = fast_key6(a, x);
-        if (f >= 16 && mine != float(R.g.f[1])) { worst = max(worst, fabs(mine - R.g.f[1])); if (bad++ < 12) printf("function %d run %d at %g: %.9g, the game's %.9g\n", f, n, x, mine, R.g.f[1]); }
+        float mine = 0; if (f == 13) fast_echo(a, b); if (f == 18) fast_delay(a, b); if (f == 14) fast_blend(a, b, c, d); if (f == 15) fast_angles(a, x, y, z); if (f == 16) mine = fast_key4(a, x); if (f == 17) mine = fast_key6(a, x);
+        if ((f == 16 || f == 17) && mine != float(R.g.f[1])) { worst = max(worst, fabs(mine - R.g.f[1])); if (bad++ < 12) printf("function %d run %d at %g: %.9g, the game's %.9g\n", f, n, x, mine, R.g.f[1]); }
         for (u32 i = 0; i < 0x40000; i += 4) { u32 u = 0; for (int k = 0; k < 4; k++) u = u << 8 | R.gm.w[B + i + k]; const u32 o = o32(B + i); if (u != o && ((u | o) & 0x7FFFFFFFu)) { if (bad++ < 12) printf("function %d run %d: at %x %08X, the game's %08X\n", f, n, i, o, u); break; } }
         if (f == 14) for (u32 i = game::BLEND_WORK; i < game::BLEND_WORK + 4096; i += 4) { u32 u = 0; for (int k = 0; k < 4; k++) u = u << 8 | R.gm.w[i + k]; const u32 o = o32(i); if (u != o && ((u | o) & 0x7FFFFFFFu)) { if (bad++ < 12) printf("function %d run %d: work at %x %08X, the game's %08X\n", f, n, i, o, u); break; } }
     } printf("function %d: %lld instructions of the game's\n", f, steps); }

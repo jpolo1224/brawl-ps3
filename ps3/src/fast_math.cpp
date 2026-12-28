@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <type_traits>
 
 typedef vector float VF; typedef vector unsigned char VB; typedef vector signed int VI; typedef vector signed short VS; typedef vector signed char VC;
@@ -256,6 +257,42 @@ uint32_t fast_echo(uint32_t sides, uint32_t e) {
 #undef MUL
 #undef V
 #undef PUT
+    return 0;
+}
+
+// The other echo of the game's sound: one line for each side, 96 whole numbers through it. What comes out goes back in by one
+// share and on by another, in parts of 128.
+namespace {
+typedef vector unsigned short VH; typedef vector unsigned int VU;
+typedef std::remove_reference<decltype(at<uint32_t>(0))>::type Wd;
+const uint32_t s_seven[4] __attribute__((aligned(16))) = {7, 7, 7, 7};
+const uint32_t s_sixteen[4] __attribute__((aligned(16))) = {16, 16, 16, 16};
+const uint32_t s_none[4] __attribute__((aligned(16))) = {0, 0, 0, 0};
+struct Share { VH by, turned; };
+inline Share share(uint32_t x) { static Wd w[8] __attribute__((aligned(16))); for (int i = 0; i < 4; i++) { w[i] = x; w[4 + i] = x << 16 | x >> 16; } return {(VH)vec_ld(0, reinterpret_cast<const unsigned int*>(w)), (VH)vec_ld(16, reinterpret_cast<const unsigned int*>(w))}; }
+// The low 32 bits of a product, which vectors have no instruction for: low halves, and the two crossed ones above them
+inline VI times(VI a, const Share& s, VU sixteen, VU zero) { return (VI)vec_add(vec_mulo((VH)a, s.by), vec_sl(vec_msum((VH)a, s.turned, zero), sixteen)); }
+}
+uint32_t fast_delay(uint32_t sides, uint32_t e) {
+    constexpr uint32_t N = 96;
+    if (const uint32_t skip = at(e + 60)) { at(e + 60) = skip & ~2u; return 0; }
+    const VU seven = (VU)constant(s_seven), sixteen = (VU)constant(s_sixteen), zero = (VU)constant(s_none); static Part line;
+    for (uint32_t c = 0; c < 3; c++) {
+        const uint32_t side = at(sides + 4 * c), size = at(e + 24 + 4 * c), back = at(e + 36 + 4 * c), on = at(e + 48 + 4 * c), lies = at(e + 4 * c); uint32_t i = at(e + 12 + 4 * c);
+        const uint32_t step = (size < N ? size : N) & ~3u;
+        if (step < 16 || i >= size) {
+            for (uint32_t k = 0; k < N; k++) { const uint32_t was = at(lies + 4 * i), to = side + 4 * k; at(lies + 4 * i) = at(to) + uint32_t(int32_t(was * back) >> 7); if (++i >= size) i = 0; at(to) = uint32_t(int32_t(was * on) >> 7); }
+        } else {
+            const Share backBy = share(back), onBy = share(on);
+            for (uint32_t from = 0; from < N; ) {
+                const uint32_t many = N - from < step ? N - from : step; line.read(&at<float>(lies), i, size, many);
+                for (uint32_t k = 0; k < many; k += 4) { const uint32_t to = side + 4 * (from + k); const VI was = (VI)floats(line.p + k), in = (VI)load(to);
+                    floats((VF)vec_add(in, vec_sra(times(was, backBy, sixteen, zero), seven)), line.p + k); store((VF)vec_sra(times(was, onBy, sixteen, zero), seven), to); }
+                line.write(); from += many; i += many; if (i >= size) i -= size;
+            }
+        }
+        at(e + 12 + 4 * c) = i;
+    }
     return 0;
 }
 

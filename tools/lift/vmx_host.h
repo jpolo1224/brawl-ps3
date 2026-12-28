@@ -52,6 +52,11 @@ inline Hf vec_re(Hf a) { return each(a, [](float x) { return 1.0002f / x; }); } 
 inline Hi vec_cmpgt(Hf a, Hf b) { Hi r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) > b.get(i) ? -1 : 0); return r; }
 inline Hf vec_sel(Hf a, Hf b, Vec<unsigned> m) { for (int i = 0; i < 16; i++) a.b[i] = a.b[i] & ~m.b[i] | b.b[i] & m.b[i]; return a; }
 inline bool vec_any_le(Hf a, Hf b) { for (int i = 0; i < 4; i++) if (a.get(i) <= b.get(i)) return true; return false; }
+typedef Vec<uint16_t> Hh; typedef Vec<unsigned> Hu;
+inline Hu vec_mulo(Hh a, Hh b) { Hu r; for (int i = 0; i < 4; i++) r.set(i, uint32_t(a.get(2 * i + 1)) * b.get(2 * i + 1)); return r; }
+inline Hu vec_msum(Hh a, Hh b, Hu c) { Hu r; for (int i = 0; i < 4; i++) r.set(i, uint32_t(a.get(2 * i)) * b.get(2 * i) + uint32_t(a.get(2 * i + 1)) * b.get(2 * i + 1) + c.get(i)); return r; }
+inline Hu vec_sl(Hu a, Hu n) { Hu r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) << (n.get(i) & 31)); return r; }
+inline Hu vec_add(Hu a, Hu b) { Hu r; for (int i = 0; i < 4; i++) r.set(i, a.get(i) + b.get(i)); return r; }
 // for ps3/src/movie.cpp
 template <class T, class F> Vec<T> every(Vec<T> a, Vec<T> b, F f) { Vec<T> r; for (int i = 0; i < int(16 / sizeof(T)); i++) r.set(i, T(f(int64_t(a.get(i)), int64_t(b.get(i))))); return r; }
 inline Hs vec_add(Hs a, Hs b) { return every(a, b, [](int64_t x, int64_t y) { return x + y; }); } inline Hs vec_sub(Hs a, Hs b) { return every(a, b, [](int64_t x, int64_t y) { return x - y; }); }
