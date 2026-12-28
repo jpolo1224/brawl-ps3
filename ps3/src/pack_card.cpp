@@ -63,6 +63,7 @@ FILE* pack_card_file(const char* name) {
 GAME_FUNCTION(0x803EC154, CardStart) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EBFCC, CardSetUp) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EC094, CardThere) { c.gpr[3] = 1; return false; }
+GAME_FUNCTION(0x803EBC54, CardAttach) { at<uint8_t>(c.gpr[6] + 9) |= 0x10; c.gpr[3] = 0; return false; }  // there is one in the slot
 GAME_FUNCTION(0x803EC0F8, CardMount) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EC22C, CardLetGo) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EBE4C, CardError) { c.gpr[3] = s_error; return false; }

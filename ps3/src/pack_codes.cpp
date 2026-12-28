@@ -11,7 +11,7 @@
 extern "C" void dirty_mark(uint32_t, uint32_t);
 void pack_card_start(); FILE* pack_card_file(const char* name);
 namespace {
-constexpr uint32_t START = 0x80001920u, NEXT = 0x80001924u, REGISTERS = 0x80001808u, BLOCKS = REGISTERS + 0x40u;
+constexpr uint32_t START = 0x8000192Cu, NEXT = 0x80001930u, REGISTERS = 0x80001808u, BLOCKS = REGISTERS + 0x40u;
 constexpr uint32_t LISTS = 0x80550000u, LISTS_END = 0x80580000u, LIST = 0x80566528u, SECOND = 0x80550010u, HEAD = 0x00D0C0DEu;
 constexpr uint32_t CARD_READY = 0x805664ECu;  // the list asks here whether there is a card
 struct Laid { uint32_t from, to; std::vector<uint8_t> is; };
@@ -136,10 +136,11 @@ void begin(State& s, bool first) {
     s = {LIST + 8, 0x80000000u, 0x80000000u, 0};
     if (at(LIST) != HEAD || at(LIST + 4) != HEAD) { if (s_strange++ < 8) ps3_log("[codes] the list is not at %08x\n", unsigned(LIST)); s.pc = 0; }
 }
-// Leaves the registers as that program does for a piece of code it calls
+// Leaves the registers as that program does for a piece of code it calls. Of 14 to 31 nothing we set comes back to the game: the
+// way in takes 15 and 16 from 9 and 11
 bool give(CpuContext& c, State& s) {
     const bool runs = s.pc && walk(s); c.gpr[5] = runs;
-    if (runs) { const uint32_t w = at(s.pc - 8), v = at(s.pc - 4); c.gpr[3] = w & 0x01FFFFFFu; c.gpr[4] = v * 8; c.gpr[6] = s.ba; c.gpr[7] = REGISTERS; c.gpr[8] = s.off; c.gpr[9] = 0; c.gpr[10] = 6; c.gpr[12] = s.ba & 0xFE000000u; c.gpr[15] = s.pc; c.gpr[16] = s.po; c.gpr[26] = v; c.gpr[31] = 0x80000000u; }
+    if (runs) { const uint32_t w = at(s.pc - 8), v = at(s.pc - 4); c.gpr[3] = w & 0x01FFFFFFu; c.gpr[4] = v * 8; c.gpr[6] = s.ba; c.gpr[7] = REGISTERS; c.gpr[8] = s.off; c.gpr[9] = s.pc; c.gpr[11] = s.po; c.gpr[10] = 6; c.gpr[12] = s.ba & 0xFE000000u; c.gpr[15] = s.pc; c.gpr[16] = s.po; c.gpr[26] = v; c.gpr[31] = 0x80000000u; }
     return false;
 }
 bool load(const char* name, uint32_t to, uint32_t room) {
@@ -147,9 +148,9 @@ bool load(const char* name, uint32_t to, uint32_t room) {
     const size_t n = fread(ram(to), 1, room, f); fclose(f); ps3_log("[codes] %s: %u bytes at %08x\n", name, unsigned(n), unsigned(to)); return n > 16 && at(to) == HEAD;
 }
 }
-GAME_FUNCTION(0x80001920, CodesBegin) { const uint64_t t = ticks(); State s; begin(s, false); give(c, s); s_time += ticks() - t;
+GAME_FUNCTION(0x8000192C, CodesBegin) { const uint64_t t = ticks(); State s; begin(s, false); give(c, s); s_time += ticks() - t;
     if (++s_passes % 3600 == 0) ps3_log("[codes] %.3f ms a pass, %u wild, %u strange\n", double(s_time) / double(s_passes) / 79800.0, unsigned(s_wild), unsigned(s_strange)); return false; }
-GAME_FUNCTION(0x80001924, CodesNext) { const uint64_t t = ticks(); State s{(c.gpr[15] + c.gpr[4] + 7) & ~7u, c.gpr[6], c.gpr[16], c.gpr[8]}; give(c, s); s_time += ticks() - t; return false; }
+GAME_FUNCTION(0x80001930, CodesNext) { const uint64_t t = ticks(); State s{(c.gpr[15] + c.gpr[4] + 7) & ~7u, c.gpr[6], c.gpr[16], c.gpr[8]}; give(c, s); s_time += ticks() - t; return false; }
 
 void pack_was_read(uint32_t to, uint32_t n) { if (to < LISTS_END && to + n > LISTS) { ps3_fill_places(LISTS, LISTS_END); std::memset(s_kind, 0, sizeof s_kind); } }
 void pack_start() {

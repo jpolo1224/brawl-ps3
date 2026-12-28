@@ -98,10 +98,10 @@ static bool instructions(const vector<uint8_t>& b) {
 // The way into the list's program, which on a Wii lies at 800018A8: it keeps the registers, and lets ours (ps3/src/codes.cpp)
 // walk the list from one piece of code in it to the next. Then what stands at the end of the two functions it is hung on, one
 // for the time until the game's first screen has gone and one from then on (as Hooktype.asm in the list asks): a look at 80497ED0.
-constexpr u32 WAY_IN = 0x800018A8u, FROM_SOUND = 0x80001928u, FROM_PICTURE = 0x8000193Cu;
-constexpr u32 PROGRAM[] = {0x9421FF00, 0x90010090, 0x7C0802A6, 0x90010104, 0x7C000026, 0x90010094, 0x7C0902A6, 0x90010098, 0x7C0102A6, 0x9001009C, 0xBC610010, 0x4800004D, 0x2C050000, 0x41820014,
-    0x7DE803A6, 0x4E800021, 0x4800003D, 0x4BFFFFEC, 0x8001009C, 0x7C0103A6, 0x80010098, 0x7C0903A6, 0x80010094, 0x7C0FF120, 0x80010104, 0x7C0803A6, 0x80010090, 0xB8610010, 0x38210100, 0x4E800020,
-    0x4E800020, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0000, 0x4182FF74, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0001, 0x4182FF60, 0x4E800020};
+constexpr u32 WAY_IN = 0x800018A8u, FROM_SOUND = 0x80001934u, FROM_PICTURE = 0x80001948u;
+constexpr u32 PROGRAM[] = {0x9421FF00, 0x90010090, 0x7C0802A6, 0x90010104, 0x7C000026, 0x90010094, 0x7C0902A6, 0x90010098, 0x7C0102A6, 0x9001009C, 0xBC610010, 0x48000059, 0x7D2F4B78, 0x7D705B78, 0x3FE08000, 0x2C050000, 0x41820014,
+    0x7DE803A6, 0x4E800021, 0x4800003D, 0x4BFFFFE0, 0x8001009C, 0x7C0103A6, 0x80010098, 0x7C0903A6, 0x80010094, 0x7C0FF120, 0x80010104, 0x7C0803A6, 0x80010090, 0xB8610010, 0x38210100, 0x4E800020,
+    0x4E800020, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0000, 0x4182FF68, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0001, 0x4182FF54, 0x4E800020};
 // pokes: "address:value[:only if it holds this],...": what a pack's gc.txt has changed besides
 bool Lift::pokes(const char* text) {
     unsigned a, v, was; int n;
