@@ -283,7 +283,9 @@ void paintChoice(const std::vector<Version>& all, float at, float now, float dar
     s_newest.store(k, std::memory_order_release);
 }
 }
+extern "C" void rsx_wait_idle(void);
 bool menu_front() {
+    if (s_front.load(std::memory_order_acquire) == 2) { rsx_wait_idle(); s_front.store(3); for (;;) usleep(100000); }  // another program comes: nothing may be under way
     if (s_front.load(std::memory_order_acquire) != 1) return false;
     const GxSink& s = *mkw_renderer_sink(); uint32_t a, b; gx_overlay_begin(&a, &b);
     const auto bp = [&](uint32_t r, uint32_t v) { s.load_bp(s.ctx, r << 24 | (v & 0xFFFFFFu)); };
@@ -313,6 +315,7 @@ void menu_choose(const std::vector<Version>& all) {
     ps3_log("[ps3] version %d\n", now);
     if (!all[size_t(now)].program.empty() && all[size_t(now)].here) {
         const std::string p = PS3_USRDIR "/" + all[size_t(now)].program; fflush(stderr);
+        s_front.store(2, std::memory_order_release); for (int i = 0; i < 300 && s_front.load() != 3; i++) usleep(10000);
         sysProcessExitSpawn2(p.c_str(), nullptr, nullptr, nullptr, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M);
         ps3_quit("the other program does not start");
     }
