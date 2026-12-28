@@ -20,7 +20,8 @@ std::map<std::string, Entry> s_card;                               // by its nam
 struct Open { FILE* f = nullptr; std::string key; bool writes = false; } s_open[32];
 struct Search { std::vector<std::string> names; size_t next = 0; }; std::map<uint32_t, Search> s_search;
 uint32_t s_error; uint64_t s_bytes, s_time; unsigned s_reads;
-constexpr uint32_t HANDLE = 0x7A000000u;
+// What a file is known by to the game. A list's code looks for the size in it itself: at 612 from what the third word points to
+constexpr uint32_t HANDLE = 0x80002C00u, SIZES = 0x80002E00u;
 
 std::string text(uint32_t a) { return inRam(a, 1) ? std::string(reinterpret_cast<const char*>(ram(a)), strnlen(reinterpret_cast<const char*>(ram(a)), 512)) : std::string(); }
 // "A:/x//y/" is "/x/y"
@@ -42,7 +43,7 @@ void look(const std::string& at_) {
     for (auto& n : in) { const std::string p = at_ + "/" + n; struct stat st; if (stat((CARD + p).c_str(), &st)) continue; const bool dir = S_ISDIR(st.st_mode); s_card[key(p)] = {p, uint32_t(st.st_size), dir}; if (dir) look(p); }
 }
 int32_t fails(uint32_t e) { s_error = e; return -1; }
-Open* open_(uint32_t h) { return h > HANDLE && h <= HANDLE + 32 && s_open[h - HANDLE - 1].f ? &s_open[h - HANDLE - 1] : nullptr; }
+Open* open_(uint32_t h) { const uint32_t i = (h - HANDLE) / 16; return i < 32 && !(h & 15) && s_open[i].f ? &s_open[i] : nullptr; }
 int32_t search(uint32_t dta) {
     auto s = s_search.find(dta); if (s == s_search.end()) return fails(2);
     if (s->second.next >= s->second.names.size()) { s_search.erase(s); return fails(2); }
@@ -75,7 +76,7 @@ GAME_FUNCTION(0x803EBEB8, CardOpen) {
         const std::string name = e == s_card.end() ? placed(p) : e->second.name; FILE* f = fopen((CARD + name).c_str(), mode[0] == 'w' ? (mode.find('+') != std::string::npos ? "w+b" : "wb") : mode[0] == 'a' ? "ab" : writes ? "r+b" : "rb");
         if (!f) { ps3_log("[card] cannot open %s\n", name.c_str()); s_error = 2; return false; }
         setvbuf(f, nullptr, _IONBF, 0); if (e == s_card.end()) s_card[k] = {name, 0, false};
-        s_open[i] = {f, k, writes}; c.gpr[3] = HANDLE + 1 + i; s_error = 0;
+        s_open[i] = {f, k, writes}; const uint32_t h = c.gpr[3] = HANDLE + 16 * i; at(h) = at(h + 4) = at(h + 12) = 0; at(h + 8) = SIZES + 4 * i - 612; at(SIZES + 4 * i) = s_card[k].size; s_error = 0;
         static unsigned said; if (said++ < 400) ps3_log("[card] %s s: %s\n", ps3_seconds(), name.c_str());
         return false;
     }
@@ -118,5 +119,5 @@ GAME_FUNCTION(0x803EC200, CardRemove) {
     auto e = s_card.find(key(clean(text(c.gpr[3])))); if (e == s_card.end() || e->second.folder || unlink((CARD + e->second.name).c_str())) { c.gpr[3] = fails(2); return false; }
     s_card.erase(e); c.gpr[3] = 0; return false;
 }
-GAME_FUNCTION(0x803EC128, CardOpenFolder) { auto e = s_card.find(key(clean(text(c.gpr[3])))); const bool is = e != s_card.end() && e->second.folder; if (!is) s_error = 2; c.gpr[3] = is ? HANDLE + 0x100 : 0; return false; }
+GAME_FUNCTION(0x803EC128, CardOpenFolder) { auto e = s_card.find(key(clean(text(c.gpr[3])))); const bool is = e != s_card.end() && e->second.folder; if (!is) s_error = 2; c.gpr[3] = is ? SIZES + 0x80 : 0; return false; }
 GAME_FUNCTION(0x803EBE20, CardCloseFolder) { c.gpr[3] = 0; return false; }
