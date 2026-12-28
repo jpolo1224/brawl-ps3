@@ -9,6 +9,7 @@
 //  - Jumps through a register: the place the game's code had in memory holds, for each instruction, where it is now.
 //  - r2 is free: what the game reached with it is as near to r13. It is our one spare register.
 #include "lift.h"
+#include "estimate.inc"
 #include <algorithm>
 #include <filesystem>
 #include <functional>
@@ -16,9 +17,6 @@
 #include "usual.h"
 #include "ahead.h"
 #include "soon.h"
-const std::map<uint32_t, std::vector<uint32_t>> OWN = {  // small functions written for the PS3 by hand: own.S
-#include "own.inc"
-};
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -407,6 +405,20 @@ void Lift::run() {
         return 0;
     };
 
+    // ---- the second factors of single products that have more bits than a single (what a double sum or an estimate gives). The
+    // Wii rounds them to 25 bits, a PS3 does not.
+    std::set<int> factors;
+    {   auto makes = [&](u32 w) { D i(w); const int y = i.x & 31; return (i.op == 63 && (y == 18 || (y >= 20 && y <= 22) || y == 25 || y == 26 || y >= 28) && !(y < 18)) || ((i.op == 50 || i.op == 51) && i.a != 1); };
+        for (int k = 0; k < N; k++) if (makes(ins[k].w)) {
+            std::set<std::pair<int, int>> been; vector<std::pair<int, int>> todo{{k + 1, int(D(ins[k].w).d)}};
+            while (!todo.empty()) { auto [j, r] = todo.back(); todo.pop_back();
+                while (j >= 0 && j < N && been.insert({j, r}).second) { const u32 w = ins[j].w; D i(w); const int y = i.x & 31;
+                    if (int(i.c) == r && ((i.op == 59 && (y == 25 || y >= 28)) || (i.op == 4 && ((y >= 12 && y <= 15) || y == 25 || y >= 28) && i.x != 1014))) factors.insert(j);
+                    if (i.op == 63 && (i.x == 72 || i.x == 40 || i.x == 264) && int(i.b) == r && int(i.d) != r) todo.push_back({j + 1, int(i.d)});
+                    if (f_writes(w) >> r & 1) break;
+                    if (i.op == 18 && !(w & 1)) { j = at(game::branch(ins[j].at, w)); continue; } if (i.op == 18 && r < 14) break;
+                    if (i.op == 16) { todo.push_back({at(ins[j].at + i.imm / 4 * 4), r}); } if (i.op == 19 && (i.x == 16 || i.x == 528) && (i.d & 20) == 20 && !(w & 1)) break; if (i.op == 19 && w & 1 && r < 14) break;
+                    if (j + 1 >= N || ins[j + 1].at != ins[j].at + 4) break; j++; } } } }
     // ---- one instruction: what is known before it -> the PS3's instructions and what is known after it
     auto usual = [&](u32 pc) -> u32 { if (getenv("LIFT_ASIS")) return 0; for (auto& u : game::USUAL) if (u.at == pc) return at(u.to) >= 0 ? u.to : 0; return 0; };
     vector<int> keptIn, keptFrom; vector<u32> copied;  // copies of what goes on the stack (see below)
@@ -458,6 +470,8 @@ void Lift::run() {
             else if (i.op >= 20 && i.op <= 29) n = i.d == 13; else if (i.op == 36 || i.op == 37) n = i.d == 13; else if (i.op == 7 || i.op == 8 || (i.op >= 10 && i.op <= 13) || (i.op >= 32 && i.op < 56 && i.op & 1 && i.op != 47) || (i.op == 15)) n = i.a == 13;
             if (n) bad("r13 as a number");
         }
+        // about 1 / b or 1 / root of b, to the last bit as the Wii's processor gives it
+        auto estimate = [&](bool root, int d, int b, bool rounded) { E(stfd(b, ctx::EST)); if (root) for (u32 x : ESTIMATE_ROOT_CODE) E(x); else for (u32 x : ESTIMATE_RES_CODE) E(x); E(lfd(d, ctx::EST)); if (rounded) E(Xf(63, d, 0, d, 12)); };
         auto far = [&](unsigned a, int d) { d += a == 13 ? SDA_OFF : a == 2 ? SDA2_OFF : 0; return (a == 13 || a == 2) && (d > 32767 - 8 || d < -32768); };
         auto uses2 = [&](unsigned r) { if (r == 2) { if (SDA2_OFF > 32767) { E(Df(15, 2, 13, 1)); E(Df(14, 2, 2, SDA2_OFF - 65536)); } else E(Df(14, 2, 13, SDA2_OFF)); } };
         // where a store or load of the form d(rA) goes: returns the base register and changes the offset
@@ -504,7 +518,6 @@ void Lift::run() {
                 auto k = hle.find(pc); if (k != hle.end()) { E(Df(32, 2, 13, ctx::PEND)); E(0x2C020000); E(0x41820000 | 20); E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, k->second)); E(0x4E800420); }
                 E(Df(32, 2, 13, ctx::FAST)); E(mts(2, 9)); E(Df(14, 2, 0, 8 * h->second)); E(0x4E800420); note("our small function"); }
             for (uint32_t a : game::CACHE) if (pc == a) { E(0x4E800020); note("cache routine"); }
-            { auto o = OWN.find(pc); if (o != OWN.end()) { for (u32 x : o->second) E(x); note("ours in its place"); } }
             if (pc == game::ROOT) { E(63u << 26 | 1u << 21 | 1u << 11 | 22u << 1); E(0x4E800020); note("square root"); }
         }
         if (emit) { auto h = hle.find(pc); if (h != hle.end() && !fast.count(pc)) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function"); }
@@ -656,11 +669,12 @@ void Lift::run() {
             if (up) { E(Df(14, i.a, i.a, d)); s.known &= ~(1u << i.a); }
             note("pair loaded or stored"); break; }
         case 59:
-            if ((i.x & 31) == 24) { if (i.d != i.b) { E(Df(48, i.d, 13, ctx::ONE)); E(Af(59, i.d, i.d, i.b, 0, 18)); } else { int t = i.b ? 0 : 1; E(stfd(t, ctx::SPILL)); E(Df(48, t, 13, ctx::ONE)); E(Af(59, i.d, t, i.b, 0, 18)); E(lfd(t, ctx::SPILL)); } note("estimate"); if (i.rc) bad("float compare bits"); }
+            if ((i.x & 31) == 24) { estimate(false, i.d, i.b, false); note("estimate"); if (i.rc) bad("float compare bits"); }
+            else if (factors.count(k)) { u32 t = 0; while (t == i.a || t == i.b || t == i.c || t == i.d) t++; E(stfd(t, ctx::SPILL)); E(stfd(i.c, ctx::EST)); for (u32 x : ESTIMATE_FACTOR_CODE) E(x); E(lfd(t, ctx::EST)); E(w & ~(31u << 6) | t << 6); E(lfd(t, ctx::SPILL)); note("factor rounded"); }
             else E(w);
             single(i.d); break;
         case 63:
-            if ((i.x & 31) == 26) { int t = i.d == 0 || i.b == 0 ? (i.d == 1 || i.b == 1 ? 2 : 1) : 0; E(stfd(t, ctx::SPILL)); E(Df(48, t, 13, ctx::ONE)); E(Af(63, i.d, 0, i.b, 0, 22)); E(Af(63, i.d, t, i.d, 0, 18)); E(lfd(t, ctx::SPILL)); note("estimate"); }
+            if ((i.x & 31) == 26) { estimate(true, i.d, i.b, false); note("estimate"); }
             else E(w);
             if (i.x == 12) single(i.d);
             break;
@@ -679,6 +693,7 @@ void Lift::run() {
                 note("packed store made"); break;
             }
             if (x6 == 6 || x6 == 7 || x6 == 38 || x6 == 39) { trap("packed load or store, indexed"); break; }
+            if (factors.count(k)) bad("a pair with a factor to be rounded");
             note("pair calculated"); if (i.rc) bad("float compare bits");
             if (room(5) && (fw || i.x == 64 || i.x == 96 || i.x == 0 || i.x == 32)) {
                 const int A = i.a, B = i.b, C = i.c, X = i.d, x5 = i.x & 31; int p = -1; const bool two = wants; if (two) note("pair in floats");
@@ -692,8 +707,7 @@ void Lift::run() {
                 if (x5 == 18 || x5 == 20 || x5 == 21) { if (two) { int a = H(A), b = H(B); ar(59, a, b, 0, x5); } done(Af(59, X, A, B, 0, x5)); }
                 else if (x5 == 25) { if (two) { int a = H(A), c = H(C); ar(59, a, 0, c, 25); } done(Af(59, X, A, 0, C, 25)); }
                 else if (x5 >= 28 || x5 == 23) { int o = x5 == 23 ? 63 : 59; if (two) { int a = H(A), b = H(B), c = H(C); ar(o, a, b, c, x5); } done(Af(o, X, A, B, C, x5)); }
-                else if (x5 == 24) { int e = take(); E(Df(48, e, 13, ctx::ONE)); if (two) { int b = H(B); ar(59, e, b, 0, 18); } done(Af(59, X, e, B, 0, 18)); }
-                else if (x5 == 26) { int e = take(); E(Df(48, e, 13, ctx::ONE)); if (two) { int b = H(B); p = take(); E(Af(63, p, 0, b, 0, 22)); E(Af(59, p, e, p, 0, 18)); } done(Af(63, X, 0, B, 0, 22)); E(Af(59, X, e, X, 0, 18)); }
+                else if (x5 == 24 || x5 == 26) { note("estimate"); if (two) { int b = H(B); p = take(); estimate(x5 == 26, p, b, x5 == 26); } leave(X, X); estimate(x5 == 26, X, B, x5 == 26); if (two) becomes(X, p); else forget(X); }
                 else if (x5 == 10) { int b = H(B); if (two) p = H(C); if (two && p == X && b == X) { p = take(); E(fmr(p, X)); } done(Af(59, X, A, b, 0, 21)); }
                 else if (x5 == 11) { if (two) { int b = H(B); ar(59, A, b, 0, 21); } done(fmr(X, C), true); }
                 else if (x5 == 12 || x5 == 13) { int c = x5 == 13 ? H(C) : C; if (two) { int a = H(A); ar(59, a, 0, c, 25); } done(Af(59, X, A, 0, c, 25)); }
@@ -720,8 +734,7 @@ void Lift::run() {
             if (x5 == 18 || x5 == 20 || x5 == 21) { in(2); E(lfd(t[0], p1(A))); E(lfd(t[1], p1(B))); E(Af(59, t[0], t[0], t[1], 0, x5)); E(Af(59, X, A, B, 0, x5)); E(stfd(t[0], p1(X))); un(2); }
             else if (x5 == 25) { in(2); E(lfd(t[0], p1(A))); E(lfd(t[1], p1(C))); E(Af(59, t[0], t[0], 0, t[1], 25)); E(Af(59, X, A, 0, C, 25)); E(stfd(t[0], p1(X))); un(2); }
             else if (x5 >= 28 || x5 == 23) { int o = x5 == 23 ? 63 : 59; in(3); E(lfd(t[0], p1(A))); E(lfd(t[1], p1(B))); E(lfd(t[2], p1(C))); E(Af(o, t[0], t[0], t[1], t[2], x5)); E(Af(o, X, A, B, C, x5)); E(stfd(t[0], p1(X))); un(3); }
-            else if (x5 == 24) { in(2); E(Df(48, t[0], 13, ctx::ONE)); E(lfd(t[1], p1(B))); E(Af(59, t[1], t[0], t[1], 0, 18)); E(Af(59, X, t[0], B, 0, 18)); E(stfd(t[1], p1(X))); un(2); }
-            else if (x5 == 26) { in(2); E(Df(48, t[0], 13, ctx::ONE)); E(lfd(t[1], p1(B))); E(Af(63, t[1], 0, t[1], 0, 22)); E(Af(59, t[1], t[0], t[1], 0, 18)); E(Af(63, X, 0, B, 0, 22)); E(Af(59, X, t[0], X, 0, 18)); E(stfd(t[1], p1(X))); un(2); }
+            else if (x5 == 24 || x5 == 26) { note("estimate"); in(1); E(lfd(t[0], p1(B))); estimate(x5 == 26, t[0], t[0], x5 == 26); estimate(x5 == 26, X, B, x5 == 26); E(stfd(t[0], p1(X))); un(1); }
             else if (x5 == 10) { in(2); E(lfd(t[0], p1(B))); E(lfd(t[1], p1(C))); E(Af(59, X, A, t[0], 0, 21)); E(stfd(t[1], p1(X))); un(2); }      // sum0: A0+B1, C1
             else if (x5 == 11) { in(2); E(lfd(t[0], p1(B))); E(Af(59, t[0], A, t[0], 0, 21)); E(fmr(X, C)); E(stfd(t[0], p1(X))); un(2); }              // sum1: C0, A0+B1
             else if (x5 == 12 || x5 == 13) { in(2); if (x5 == 13) E(lfd(t[1], p1(C))); else E(fmr(t[1], C)); E(lfd(t[0], p1(A))); E(Af(59, t[0], t[0], 0, t[1], 25)); E(Af(59, X, A, 0, t[1], 25)); E(stfd(t[0], p1(X))); un(2); }
@@ -858,12 +871,11 @@ void Lift::run() {
         loses = [&](int f) -> u32 {
             auto d = done.find(f); if (d != done.end()) return d->second; if (!open.insert(f).second) return ALL_;
             const u32 pc = ins[f].at; u32 all = 0;
-            if (OWN.count(pc)) { for (u32 w : OWN.find(pc)->second) { const Ppu p = Ppu::of(w); all |= p.fixed && (w >> 26 != 19 && w >> 26 != 16 && w >> 26 != 18) ? ALL_ : u32(p.w); } all &= ALL_; }
-            else if (hle.count(pc) || fast.count(pc)) all = ALL_;
+            if (hle.count(pc) || fast.count(pc)) all = ALL_;
             else {
                 vector<int> body; std::set<int> been; vector<int> todo{f};
                 while (!todo.empty()) { int k = todo.back(); todo.pop_back();
-                    for (; ; k++) { if (k < 0 || k >= N) { all = ALL_; break; } if (k != f && (begins_[k] || OWN.count(ins[k].at) || hle.count(ins[k].at))) { all |= loses(k); break; } if (!been.insert(k).second) break; body.push_back(k); if (body.size() > 6000) { all = ALL_; break; }
+                    for (; ; k++) { if (k < 0 || k >= N) { all = ALL_; break; } if (k != f && (begins_[k] || hle.count(ins[k].at))) { all |= loses(k); break; } if (!been.insert(k).second) break; body.push_back(k); if (body.size() > 6000) { all = ALL_; break; }
                         if (waits.count(ins[k].at) || soft.count(ins[k].at)) all |= 0x19u;
                         all |= here(k); const Way y = way(k);
                         if (y.call) all |= target[k] >= 0 && !y.pointer ? loses(target[k]) : ALL_;
@@ -981,7 +993,7 @@ void Lift::run() {
             return names_r2(o.w) ? 0 : -1; };
         auto falls = [&](int k) { const D q(ins[k].w); if (k + 1 >= N || ins[k + 1].at != ins[k].at + 4) return false; if (q.op == 18) return bool(ins[k].w & 1); if ((q.op == 19 && (q.x == 16 || q.x == 528)) || q.op == 16) return (ins[k].w >> 21 & 20) != 20 || ins[k].w & 1; return true; };
         auto jumps = [&](int k) { const u32 h = ins[k].w >> 26; return (h == 16 || h == 18) && !(ins[k].w & 1) ? target[k] : -1; };
-        auto closed = [&](int k) { return entry[k] || begins(k) || (ins[k].leader && !seen[k]) || hle.count(ins[k].at) || soft.count(ins[k].at) || waits.count(ins[k].at) || OWN.count(ins[k].at); };
+        auto closed = [&](int k) { return entry[k] || begins(k) || (ins[k].leader && !seen[k]) || hle.count(ins[k].at) || soft.count(ins[k].at) || waits.count(ins[k].at); };
         std::multimap<int, int> into; for (int k = 0; k < N; k++) if (jumps(k) >= 0) into.insert({jumps(k), k});
         auto before = [&](int k) { std::vector<int> v; if (k && falls(k - 1)) v.push_back(k - 1); for (auto e = into.lower_bound(k); e != into.end() && e->first == k; ++e) v.push_back(e->second); return v; };
         std::vector<char> in, out; int gone = 0, ahead = 0;

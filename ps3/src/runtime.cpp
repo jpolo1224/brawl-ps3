@@ -1,5 +1,6 @@
 // What stands between the game's code and ours: the game's memory, the table of places its code can jump to, and the
 // calls and instructions that end up with us.
+#include "estimate.h"
 #include "ps3_runtime.h"
 #include "game_image.h"
 #include "gx_front.h"
@@ -113,6 +114,7 @@ void ps3_start_shared_block() {
     static const float limit[8] = {255.0f, 0.0f, 65535.0f, 0.0f, 127.0f, -128.0f, 32767.0f, -32768.0f};
     for (int i = 0; i < 8; i++) at<float>(CTX + 0x160 + 4 * i) = limit[i];
     for (int i = 0; i < 16; i++) { at<float>(CTX + 0x180 + 4 * i) = std::ldexp(1.0f, -i); at<float>(CTX + 0x1C0 + 4 * i) = std::ldexp(1.0f, i); }
+    for (int i = 0; i < 32; i++) { at(CTX + 0x700 + 8 * i) = uint32_t(ESTIMATE_RES[i].base); at(CTX + 0x704 + 8 * i) = uint32_t(ESTIMATE_RES[i].step); at(CTX + 0x800 + 8 * i) = uint32_t(ESTIMATE_ROOT[i].base); at(CTX + 0x804 + 8 * i) = uint32_t(ESTIMATE_ROOT[i].step); }  // tools/lift/estimate.S
     at(MSR) = 0x2000u | 0x30u;  // the start code runs without interrupts
     at(HOST_TOC) = uint32_t(ps3_r2()); at(HOST_TLS) = uint32_t(ps3_r13());
 }

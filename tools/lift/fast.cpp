@@ -25,12 +25,12 @@ u32 fast_echo(u32 a, u32 b) { return second::fast_echo(a, b); } u32 fast_blend(u
 float fast_key4(u32 a, float t) { return second::fast_key4(a, t); } float fast_key6(u32 a, float t) { return second::fast_key6(a, t); }
 u32 fast_turn(u32 a, u32 b, u32 c) { return second::fast_turn(a, b, c); } u32 fast_normals(u32 a, u32 b, u32 c) { return second::fast_normals(a, b, c); } u32 fast_project(u32 a, u32 b, u32 c) { return second::fast_project(a, b, c); } u32 fast_concats(u32 a, u32 b, u32 c, u32 d) { return second::fast_concats(a, b, c, d); }
 
-#include "own_test.h"
 
+static u32 o32(u32 a) { return __builtin_bswap32(*(u32*)ram(a)); }
 // The echo, blended bones, three angles and the keys of an animation: made-up ones, through the game's own instructions and ours
 static int more_test(Lift& L, int runs) {
     static vector<u32> none; int bad = 0; const u32 B = 0x80C00000u; double worst = 0;
-    for (int f = 13; f < 18; f++) { long long steps = 0; for (int n = 0; n < (f == 13 ? runs / 8 + 2 : runs); n++) {
+    for (int f : {14, 15, 16, 17, 13}) { long long steps = 0; for (int n = 0; n < (f == 13 ? runs / 8 + 2 : runs); n++) {
         u64 q = mix(n * 7919 + f); auto rnd = [&](u32 m) { q = mix(q); return u32(q >> 8) % m; };
         fill(M.begin(), M.end(), 0); G.assign(&L.mem[0x400000], &L.mem[0x600000]);
         auto w32 = [&](u32 a, u32 v) { v = __builtin_bswap32(v); memcpy(ram(a), &v, 4); }; auto num = [&](u32 a, float x) { u32 v; memcpy(&v, &x, 4); w32(a, v); }; auto w16 = [&](u32 a, u32 v) { *ram(a) = v >> 8; *ram(a + 1) = v; };
@@ -68,7 +68,6 @@ static int more_test(Lift& L, int runs) {
 int main(int c, char** v) {
     static Lift L; if (!L.load(v[1])) return 1; L.run(); static vector<u32> none;
     if (c > 3 && atoi(v[3]) == 98) return more_test(L, atoi(v[2]));
-    if (c > 3 && atoi(v[3]) == 99) return own_test(L, atoi(v[2]));
     if (c > 3 && atoi(v[3]) == 90) {     // the square root against the instruction
         int bad = 0, n = atoi(v[2]) * 20; for (int k = 0; k < n; k++) {
             u64 q = mix(k * 31 + 7); double x = k == 0 ? 0 : k == 1 ? -0.0 : k == 2 ? 1 : k == 3 ? INFINITY : k == 4 ? NAN : k % 5 == 0 ? double(float(q % 100000) / 7) : k % 5 == 1 ? dbl(q >> 1) : k % 5 == 2 ? dbl(q >> 14) : dbl((q >> 12) | u64(1000 + q % 47) << 52);

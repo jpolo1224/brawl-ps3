@@ -74,10 +74,10 @@ freq = [0.0] * K
 for k in range(K):
     q = slot(at[begin[k]]); freq[k] = prof[q] / size[q] / pics if prof[q] else 0.0
 lhs = collections.Counter(); ins = 0; k = 0; per = {}
-# functions of ours stand in for these (game::FAST, own.S): the game's own code behind them never runs
+# functions of ours stand in for these (game::FAST): the game's own code behind them never runs
 import re
 R_ = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ''); g_ = open(R_ + 'ps3/src/game_image.h').read(); i_ = g_.index('FAST[] = {')
-OURS = {int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{8})', g_[i_:g_.index('};', i_)])} | {int(x, 16) for x in re.findall(r'^\s*\{0x([0-9A-Fa-f]{8})', open(R_ + 'tools/lift/own.inc').read(), re.M)}
+OURS = {int(x, 16) for x in re.findall(r'0x([0-9A-Fa-f]{8})', g_[i_:g_.index('};', i_)])}
 gone = []
 while k < K:
     if at[k] in OURS:

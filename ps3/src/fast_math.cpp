@@ -2,6 +2,7 @@
 // bytes into floats while it loads them; on a PS3 both take many steps through memory. The sums are the game's own, in its
 // order, so that what comes out is the same to the last bit.
 #ifndef FAST_TEST
+#include "estimate.h"
 #include "game_image.h"
 #include "ps3_runtime.h"
 #include <altivec.h>
@@ -21,6 +22,7 @@ inline float nmadd(float a, float b, float c) { return -__builtin_fmaf(a, b, c);
 inline float nmsub(float a, float b, float c) { return -__builtin_fmaf(a, b, -c); }
 const uint32_t s_last[4] __attribute__((aligned(16))) = {0, 0, 0, 0x3F800000u};
 const uint32_t s_minus[4] __attribute__((aligned(16))) = {0x80000000u, 0x80000000u, 0x80000000u, 0x80000000u};
+inline float about(float x) { return float(estimate_res(x)); }  // the guess that the game betters next
 inline VF constant(const uint32_t* p) { return (VF)vec_ld(0, reinterpret_cast<const unsigned int*>(p)); }
 }
 
@@ -43,7 +45,7 @@ uint32_t fast_inverse(uint32_t m, uint32_t to, uint32_t) {
     float l0 = msub(d, h, e * g), l1 = msub(b, g, a * h), l2 = msub(a, e, b * d);
     const float det = madd(g, k00, madd(d, k10, a * k20));
     if (det == 0.0f) return 0;
-    float r = 1.0f / det; r = nmsub(det, r * r, r + r);
+    float r = about(det); r = nmsub(det, r * r, r + r);
     k20 *= r; k21 *= r; k10 *= r; k11 *= r; k00 *= r; k01 *= r; l0 *= r; l1 *= r; l2 *= r;
     const float t0 = nmadd(k00, z, madd(k10, y, k20 * x)), t1 = nmadd(k01, z, madd(k11, y, k21 * x)), t2 = nmadd(l2, z, madd(l1, y, l0 * x));
     at<float>(to) = k20; at<float>(to + 4) = k10; at<float>(to + 8) = k00; at<float>(to + 12) = t0;
@@ -56,7 +58,7 @@ uint32_t fast_inverse(uint32_t m, uint32_t to, uint32_t) {
 uint32_t fast_turn(uint32_t to, uint32_t q, uint32_t) {
     const float x = at<float>(q), y = at<float>(q + 4), z = at<float>(q + 8), w = at<float>(q + 12);
     const float xx = x * x, yy = y * y, zz = z * z, zw = z * w, yw = y * w, xw = x * w;
-    const float n = madd(z, z, xx) + madd(w, w, yy), i = 1.0f / n, s = i * nmsub(n, i, 2.0f) * 2.0f;
+    const float n = madd(z, z, xx) + madd(w, w, yy), i = about(n), s = i * nmsub(n, i, 2.0f) * 2.0f;
     const float p01 = madd(x, y, zw), m01 = msub(x, y, zw), p02 = madd(x, z, yw), p12 = madd(y, z, xw), m02 = nmsub(yw, 2.0f, p02), m12 = nmsub(xw, 2.0f, p12);
     const float d0 = madd(z, z, xx), d1 = zz + yy, d2 = xx + yy;
     at<float>(to) = nmsub(d1, s, 1.0f); at<float>(to + 4) = m01 * s; at<float>(to + 8) = p02 * s; at<float>(to + 12) = 0;
@@ -85,7 +87,7 @@ uint32_t fast_normals(uint32_t m, uint32_t to, uint32_t) {
     float o02 = msub(d, h, e * g), o12 = msub(b, g, a * h), o22 = msub(a, e, b * d);
     const float det = madd(g, o20, madd(d, o10, a * o00));
     if (det == 0.0f) return 0;
-    float r = 1.0f / det; r = nmsub(det, r * r, r + r);
+    float r = about(det); r = nmsub(det, r * r, r + r);
     const float all[12] = {o00 * r, o01 * r, o02 * r, 0, o10 * r, o11 * r, o12 * r, 0, o20 * r, o21 * r, o22 * r, 0};
     for (int k = 0; k < 12; k++) at<float>(to + 4 * k) = all[k];
     return 1;
@@ -227,7 +229,7 @@ namespace {
 inline float between(uint32_t data, float t, float t0, float t1, float v0, float v1, float s0, float s1) {
     const float by = at<float>(data + 8), from = at<float>(data + 12), a = madd(by, v0, from), b = madd(by, v1, from);
     if (t == t0) return a;
-    const float x = t - t0, d = t1 - t0; float r = 1.0f / d; r = nmsub(d, r * r, r + r);
+    const float x = t - t0, d = t1 - t0; float r = about(d); r = nmsub(d, r * r, r + r);
     const float u = x * r, w = msub(x, r, 1.0f), h = x * w;
     return madd(h, madd(w, s0, u * s1), madd(u, u * (msub(2.0f, u, 3.0f) * (a - b)), a));
 }

@@ -36,6 +36,7 @@ struct Mem {
 struct Cpu { u64 r[32]; double f[32], p[32]; u32 cr; u64 lr, ctr; int ca; u32 gq[8], gk; };
 struct Wr { u32 a; int n; u64 v; bool operator==(const Wr& o) const { return a == o.a && n == o.n && v == o.v; } };
 static bool okaddr(u32 a) { return (a >= 0x80000000u && a < 0x94000000u) || (a >= 0xCC000000u && a < 0xCE000000u) || (a >= 0xE0000000u && a < 0xE0004000u); }
+#include "../../ps3/src/estimate.h"
 static double nan1(double d) { return d != d ? dbl(0x7FF8000000000000ull) : d; }
 static u32 mask(int mb, int me) { u32 a = 0xFFFFFFFFu >> mb, b = 0xFFFFFFFFu << (31 - me); return mb <= me ? a & b : a | b; }
 
@@ -52,9 +53,9 @@ struct Both {
     static double sng(double d) { return nan1(double(float(d))); }
     static bool fpu(Cpu& c, u32 w, bool host) {  // 59, 63
         D i(w); int x5 = i.x & 31; double A = c.f[i.a], B = c.f[i.b], C = c.f[i.c]; double& X = c.f[i.d];
-        if (i.op == 59) { if (x5 == 24) { if (host) throw Bad{"fres left in"}; X = sng(1.0 / B); } else X = sng(arith(x5, A, B, C)); if (!host) c.p[i.d] = X; return true; }
+        if (i.op == 59) { if (x5 == 24) { if (host) throw Bad{"fres left in"}; X = sng(estimate_res(B)); } else X = sng(arith(x5, A, B, host || C != C ? C : dbl((bits(C) & ~0x7FFFFFFull) + (bits(C) & 0x8000000)))); if (!host) c.p[i.d] = X; return true; }
         if (x5 == 23) { X = A >= 0 ? C : B; return true; }
-        if (x5 == 26) { if (host) throw Bad{"frsqrte left in"}; X = nan1(1.0 / sqrt(B)); return true; }
+        if (x5 == 26) { if (host) throw Bad{"frsqrte left in"}; X = nan1(estimate_root(B)); return true; }
         if (x5 == 18 || x5 == 20 || x5 == 21 || x5 == 22 || x5 == 25 || x5 >= 28) { X = nan1(arith(x5, A, B, C)); return true; }
         switch (i.x) {
         case 0: case 32: cmpf(c, i.d >> 2, A, B); return true; case 12: X = sng(B); if (!host) c.p[i.d] = X; return true;
@@ -119,7 +120,7 @@ struct Run {
             if (x6 == 7 && !(w >> 7 & 7)) { u32 a = (i.a ? R(i.a) : 0) + R(i.b); if (a >> 8 == 0xCC0080) throw Out(); put(a, 4, fb(float(c.f[i.d]))); if (!(w >> 10 & 1)) put(a + 4, 4, fb(float(c.p[i.d]))); break; }
             if (i.x == 1014 || x6 == 6 || x6 == 7 || x6 == 38 || x6 == 39) throw Out(); auto S = Both::sng;
             if (x5 == 18 || x5 == 20 || x5 == 21 || x5 == 25 || x5 >= 28) x = S(Both::arith(x5, A, B, C)), y = S(Both::arith(x5, A1, B1, C1));
-            else if (x5 == 23) x = A >= 0 ? C : B, y = A1 >= 0 ? C1 : B1; else if (x5 == 24) x = S(1 / B), y = S(1 / B1); else if (x5 == 26) x = S(1 / nan1(sqrt(B))), y = S(1 / nan1(sqrt(B1)));
+            else if (x5 == 23) x = A >= 0 ? C : B, y = A1 >= 0 ? C1 : B1; else if (x5 == 24) x = S(estimate_res(B)), y = S(estimate_res(B1)); else if (x5 == 26) x = S(estimate_root(B)), y = S(estimate_root(B1));
             else if (x5 == 10) x = S(A + B1), y = C1; else if (x5 == 11) x = C, y = S(A + B1); else if (x5 == 12) x = S(A * C), y = S(A1 * C); else if (x5 == 13) x = S(A * C1), y = S(A1 * C1); else if (x5 == 14) x = S(fma(A, C, B)), y = S(fma(A1, C, B1)); else if (x5 == 15) x = S(fma(A, C1, B)), y = S(fma(A1, C1, B1));
             else if (i.x == 0 || i.x == 32) { Both::cmpf(c, i.d >> 2, A, B); break; } else if (i.x == 64 || i.x == 96) { Both::cmpf(c, i.d >> 2, A1, B1); break; }
             else if (i.x == 40) x = -B, y = -B1; else if (i.x == 72) x = B, y = B1; else if (i.x == 136) x = -fabs(B), y = -fabs(B1); else if (i.x == 264) x = fabs(B), y = fabs(B1); else if (i.x == 528) x = A, y = B; else if (i.x == 560) x = A, y = B1; else if (i.x == 592) x = A1, y = B; else if (i.x == 624) x = A1, y = B1; else throw Out();
@@ -159,7 +160,7 @@ struct Run {
         auto adc = [&](u64 a, u64 b, int ci) { __uint128_t s = (__uint128_t)a + b + ci; c.ca = int(s >> 64); return u64(s); };
         switch (i.op) {
         case 3: break; case 7: c.r[i.d] = R(i.a) * imm; break; case 8: c.r[i.d] = adc(~R(i.a), imm, 1); break; case 12: c.r[i.d] = adc(R(i.a), imm, 0); break;
-        case 10: { u32 a = u32(R(i.a)), b = w & 0xFFFF; Both::cr(c, i.d >> 2, a < b ? 8 : a > b ? 4 : 2); break; } case 11: { int a = int(R(i.a)), b = i.imm; Both::cr(c, i.d >> 2, a < b ? 8 : a > b ? 4 : 2); break; }
+        case 10: { u64 a = i.d & 1 ? R(i.a) : u32(R(i.a)), b = w & 0xFFFF; Both::cr(c, i.d >> 2, a < b ? 8 : a > b ? 4 : 2); break; } case 11: { int a = int(R(i.a)), b = i.imm; Both::cr(c, i.d >> 2, a < b ? 8 : a > b ? 4 : 2); break; }
         case 14: c.r[i.d] = (i.a ? R(i.a) : 0) + imm; break; case 15: c.r[i.d] = (i.a ? R(i.a) : 0) + imm * 65536; break;
         case 16: if (w & 1) c.lr = next; if (Both::cond(c, i.d, i.a, true)) next = pch + (i.imm & ~3); break; case 18: if (w & 1) c.lr = next; next = pch + (int(w << 6) >> 6 & ~3); break;
         case 19: if (i.x == 16) { u64 t = c.lr; if (w & 1) c.lr = next; if (Both::cond(c, i.d, i.a, true)) next = u32(hmem(t)) & ~3u; } else if (i.x == 528) { if (w & 1) c.lr = next; if (Both::cond(c, i.d, i.a, true)) next = u32(hmem(c.ctr)) & ~3u; } else Both::crop(c, w); break;
@@ -167,7 +168,7 @@ struct Run {
         case 21: case 23: { int mb = i.c, me = w >> 1 & 31; u32 s = u32(R(i.d)), sh = i.op == 21 ? i.b : u32(R(i.b)) & 31, v = sh ? s << sh | s >> (32 - sh) : s; u64 m = mb <= me ? mask(mb, me) : 0xFFFFFFFF00000000ull | mask(mb, me); c.r[i.a] = (u64(v) << 32 | v) & m; rec(R(i.a)); break; }
         case 24: c.r[i.a] = R(i.d) | (w & 0xFFFF); break; case 25: c.r[i.a] = R(i.d) | u64(w & 0xFFFF) << 16; break; case 26: c.r[i.a] = R(i.d) ^ (w & 0xFFFF); break; case 27: c.r[i.a] = R(i.d) ^ u64(w & 0xFFFF) << 16; break;
         case 28: case 29: { u64 v = R(i.d) & (i.op == 28 ? w & 0xFFFF : u64(w & 0xFFFF) << 16); c.r[i.a] = v; Both::cr(c, 0, s64(v) < 0 ? 8 : v ? 4 : 2); break; }
-        case 30: if ((w & 0xFFFF) != 0x0020) throw Bad{"rld"}; c.r[i.a] = u32(R(i.d)); break;
+        case 30: { const int sh = i.b | (w & 2 ? 32 : 0), m = (w >> 6 & 31) | (w & 32), xo = w >> 2 & 7; const u64 v = sh ? R(i.d) << sh | R(i.d) >> (64 - sh) : R(i.d); if (w & 1 || xo > 1) throw Bad{"rld"}; c.r[i.a] = xo ? v & ~0ull << (63 - m) : v & ~0ull >> m; break; }
         case 32: case 33: case 34: case 35: case 40: case 41: case 42: case 43: case 48: case 49: case 50: case 51: { u64 a = (i.a ? R(i.a) : 0) + imm; load(i.op, i.d, a); if (i.op & 1) c.r[i.a] = a; break; }
         case 36: case 37: case 38: case 39: case 44: case 45: case 52: case 53: case 54: case 55: { u64 a = (i.a ? R(i.a) : 0) + imm; switch (i.op & ~1) { case 36: put(a, 4, u32(R(i.d))); break; case 38: put(a, 1, R(i.d) & 255); break; case 44: put(a, 2, R(i.d) & 0xFFFF); break; case 52: even(a); put(a, 4, fb(float(c.f[i.d]))); break; default: even(a); put(a, 8, bits(c.f[i.d])); } if (i.op & 1) c.r[i.a] = a; break; }
         case 46: { u64 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) load(32, r, a); break; } case 47: { u64 a = R(i.a) + imm; for (int r = i.d; r < 32; r++, a += 4) put(a, 4, u32(R(r))); break; }
@@ -184,7 +185,7 @@ struct Run {
             case 21: c.r[i.d] = hm.get(u32(hmem(e)), 8); break; case 149: hm.put(u32(hmem(e)), 8, s); break;
             case 28: A_(s & b); break; case 60: A_(s & ~b); break; case 444: A_(s | b); break; case 316: A_(s ^ b); break; case 412: A_(s | ~b); break; case 476: A_(~(s & b)); break; case 284: A_(~(s ^ b)); break; case 124: A_(~(s | b)); break;
             case 24: A_(sh > 31 ? 0 : u32(u32(s) << sh)); break; case 536: A_(sh > 31 ? 0 : u32(s) >> sh); break; case 792: { int v = int(s); c.ca = v < 0 && (sh > 31 || (u32(v) & ((1ull << sh) - 1))); A_(s64(sh > 31 ? v >> 31 : v >> sh)); break; } case 824: { int v = int(s), z = i.b; c.ca = v < 0 && (u32(v) & ((1ull << z) - 1)); A_(s64(v >> z)); break; }
-            case 26: A_(u32(s) ? __builtin_clz(u32(s)) : 32); break; case 954: A_(s64(int8_t(s))); break; case 922: A_(s64(int16_t(s))); break; case 986: A_(s64(int(s))); break;
+            case 58: A_(s ? __builtin_clzll(s) : 64); break; case 27: A_(b & 64 ? 0 : s << (b & 63)); break; case 26: A_(u32(s) ? __builtin_clz(u32(s)) : 32); break; case 954: A_(s64(int8_t(s))); break; case 922: A_(s64(int16_t(s))); break; case 986: A_(s64(int(s))); break;
             case 10: D_(adc(a, b, 0)); break; case 138: D_(adc(a, b, c.ca)); break; case 8: D_(adc(~a, b, 1)); break; case 136: D_(adc(~a, b, c.ca)); break; case 202: D_(adc(a, 0, c.ca)); break; case 234: D_(adc(a, ~0ull, c.ca)); break; case 200: D_(adc(~a, 0, c.ca)); break; case 232: D_(adc(~a, ~0ull, c.ca)); break;
             case 266: D_(a + b); break; case 40: D_(b - a); break; case 235: D_(u64(s64(int(a)) * int(b))); break; case 104: D_(0 - a); break;
             case 75: D_(junk | u32(s64(int(a)) * int(b) >> 32)); break; case 11: D_(junk | u32(u64(u32(a)) * u32(b) >> 32)); break; case 491: D_(junk | u32(int(a) / int(b))); break; case 459: D_(junk | u32(a) / u32(b)); break;
@@ -201,7 +202,7 @@ struct Run {
         for (int r = 0; r < 32; r++) { u64 k = rnd(); u32 v; switch (k & 7) { case 0: case 1: case 2: case 3: v = 0x80D00000u + (u32(k >> 8) & 0x3FFFC); break; case 4: v = u32(k >> 8) & 0x3F; break; case 5: v = -(u32(k >> 8) & 0x3F); break; case 6: v = 0; break; default: v = u32(k >> 16); } g.r[r] = v; h.r[r] = rnd() << 32 | v; g.f[r] = h.f[r] = double(float(int(rnd() & 0xFFFF) - 0x8000) / 32.f); g.p[r] = double(float(int(rnd() & 0xFFFF) - 0x8000) / 32.f); hm.put(ctx::AT + 8 * r, 8, bits(g.p[r])); }
         if (inside) for (int r = 0; r < 32; r++) h.r[r] = u32(h.r[r]);  // begun in the middle of a function: addresses are whole there
         g.r[1] = h.r[1] = 0x80DF0000u; g.r[13] = game::SDA; h.r[13] = game::R13; g.gk = 0; g.r[2] = game::SDA2; g.cr = h.cr = u32(rnd()); g.ca = h.ca = rnd() & 1; g.ctr = h.ctr = u32(rnd() & 63) + 1;
-        g.lr = 0x80000100u; h.lr = 0xF000; hm.put(game::R13 + ctx::FIFO, 4, 0x91000003u); hm.put(game::R13 + ctx::ONE, 4, 0x3F800000u); hm.put(game::R13 + ctx::TRAP, 4, 0xE000); { static const float limit[8] = {255, 0, 65535, 0, 127, -128, 32767, -32768}; for (int z = 0; z < 8; z++) hm.put(game::R13 + ctx::LIMIT + 4 * z, 4, fb(limit[z])); for (int z = 0; z < 16; z++) { hm.put(game::R13 + ctx::SCALE + 4 * z, 4, fb(ldexpf(1, -z))); hm.put(game::R13 + ctx::UPSCALE + 4 * z, 4, fb(ldexpf(1, z))); } }
+        g.lr = 0x80000100u; h.lr = 0xF000; hm.put(game::R13 + ctx::FIFO, 4, 0x91000003u); hm.put(game::R13 + ctx::ONE, 4, 0x3F800000u); hm.put(game::R13 + ctx::TRAP, 4, 0xE000); for (int z = 0; z < 32; z++) { hm.put(game::R13 + ctx::EST_RES + 8 * z, 4, u32(ESTIMATE_RES[z].base)); hm.put(game::R13 + ctx::EST_RES + 8 * z + 4, 4, u32(ESTIMATE_RES[z].step)); hm.put(game::R13 + ctx::EST_ROOT + 8 * z, 4, u32(ESTIMATE_ROOT[z].base)); hm.put(game::R13 + ctx::EST_ROOT + 8 * z + 4, 4, u32(ESTIMATE_ROOT[z].step)); } { static const float limit[8] = {255, 0, 65535, 0, 127, -128, 32767, -32768}; for (int z = 0; z < 8; z++) hm.put(game::R13 + ctx::LIMIT + 4 * z, 4, fb(limit[z])); for (int z = 0; z < 16; z++) { hm.put(game::R13 + ctx::SCALE + 4 * z, 4, fb(ldexpf(1, -z))); hm.put(game::R13 + ctx::UPSCALE + 4 * z, 4, fb(ldexpf(1, z))); } }
         // jumps through a register find their way in the game's code area; only ours reads it there
         int k = L.at(start); u32 pc = start; pch = HB + L.ins[k].host; int steps = 0;
         u32 sure = ~0u;  // floats that code may count on: after a call only those a function has to keep, and what it gives back
