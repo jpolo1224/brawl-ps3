@@ -121,11 +121,3 @@ GAME_FUNCTION(0x803EC200, CardRemove) {
 }
 GAME_FUNCTION(0x803EC128, CardOpenFolder) { auto e = s_card.find(key(clean(text(c.gpr[3])))); const bool is = e != s_card.end() && e->second.folder; if (!is) s_error = 2; c.gpr[3] = is ? SIZES + 0x80 : 0; return false; }
 GAME_FUNCTION(0x803EBE20, CardCloseFolder) { c.gpr[3] = 0; return false; }
-GAME_FUNCTION(0x8018F340, ProbeMaterial) {
-    const uint32_t s = c.gpr[3], i = c.gpr[4], p = at(s), d = p ? at(p + 40) : 0, e = d ? at(p + d + 16 * (i + 1) + 20) : 0; const uint32_t r = e ? p + d + e : 0;
-    if (!r) { static unsigned n; if (n++ < 40) { ps3_log("[probe] none: %08x number %x, row at %x, entry %x; stack %08x %08x\n", unsigned(p), unsigned(i), unsigned(d), unsigned(e), unsigned(at(c.gpr[1])), unsigned(at(at(c.gpr[1]) + 4)));
-        uint32_t f = p, t = p; while (f > 0x90000000u && !at(f - 4)) f -= 4; while (t < 0x93FFFFF0u && !at(t)) t += 4;
-        ps3_log("[probe] empty %08x-%08x\n", unsigned(f), unsigned(t));
-        for (uint32_t q : {f - 64, f - 32, t, t + 32}) ps3_log("[probe] %08x: %08x %08x %08x %08x %08x %08x %08x %08x\n", unsigned(q), unsigned(at(q)), unsigned(at(q + 4)), unsigned(at(q + 8)), unsigned(at(q + 12)), unsigned(at(q + 16)), unsigned(at(q + 20)), unsigned(at(q + 24)), unsigned(at(q + 28))); } }
-    c.gpr[3] = r; return false;
-}

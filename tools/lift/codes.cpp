@@ -196,6 +196,7 @@ bool Lift::codes(const vector<CodeList>& lists) {
 // module's code; module 0: an address):  after|instead|keep <module> <place> <plugin> <function>,  off|given <core> <function>.
 // after: the instruction there, then the function with all registers kept; instead: a jump to it; keep: the same, and the
 // plugin is told where the old way goes on. off: a function of the core that has nothing left to do; given: the one that tells.
+// word <module> <place> <value>: an instruction the plug-in puts there when it starts.
 bool Lift::plugins(const string& text) {
     constexpr u32 AT = 0x80002000u, END = 0x80002C00u; u32 to = AT; vector<std::pair<u32, u32>> kept; u32 tells = 0; int n = 0;  // where a Wii has the rest of the list's program
     auto word = [&](u32 a) -> u32 { return game::be32(&mem[a - game::MEM1]); }; auto set = [&](u32 a, u32 v) { game::put32(&mem[a - game::MEM1], v); }; auto add = [&](u32 v) { set(to, v); to += 4; };
@@ -205,6 +206,7 @@ bool Lift::plugins(const string& text) {
     while (std::getline(in, line)) {
         std::istringstream l(line); unsigned id, by; u32 off, f; if (!(l >> kind >> std::dec >> id >> std::hex >> off)) continue; const u32 a = place(id, off); if (!a || to + 0x100 > END) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
         if (kind == "off") { set(a, 0x4E800020u); continue; } if (kind == "given") { tells = a; continue; }
+        if (kind == "word") { u32 v; if (!(l >> std::hex >> v)) return false; set(a, v); continue; }
         if (!(l >> std::dec >> by >> std::hex >> f) || !(f = place(by, f))) { fprintf(stderr, "plugins: %s\n", line.c_str()); return false; }
         const u32 was = word(a); entries.insert(f); n++;
         if (was >> 26 == 18 || was >> 26 == 16) { if (kind != "instead") { fprintf(stderr, "plugins: a jump at %08x\n", a); return false; } }
