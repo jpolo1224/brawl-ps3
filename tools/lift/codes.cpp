@@ -18,7 +18,7 @@ namespace {
 // others by the time the game runs: what rests on them is marked, and code changed because of them is named.
 struct Walk {
     Lift& l; const u32 list, size; vector<game::Range> bodies; map<string, int> n; map<string, vector<u32>> where; bool first = true;
-    int inside = 0; std::map<u32, u32> put; vector<game::Range> laid; vector<std::pair<u32, vector<uint8_t>>> away; std::set<u32> small;
+    int inside = 0; std::map<u32, u32> put; vector<game::Range> laid; vector<std::pair<u32, vector<uint8_t>>> away; std::set<u32> small, kept;  // kept: addresses the list writes into memory
     struct V { u32 v = 0; bool sure = true; };
     V ba{0x80000000u}, po{0x80000000u}, gr[16]; V blockAt[16], blockN[16]; u32 off = 0, guess = 0; // a bit for each condition in another: does not hold; is a guess
     bool code(u32 a) const { for (int k = 0; k < l.im.codes; k++) if (a >= l.im.code[k].from && a < l.im.code[k].to) return true; return false; }
@@ -59,7 +59,7 @@ struct Walk {
             if (g == 1) { V x, y; const bool half = t >= 4; condition(x, y, ~(v >> 16) & 0xFFFF, t & 3, half); if (first) say("conditions", at); continue; }
             if (g == 2) { if (!on) continue; const bool isPo = t >= 4; V& r = isPo ? po : ba; const u32 k = t & 3, q = w & 15; V x{v};
                 if (k == 3) { x = {pc + u32(int32_t(int16_t(w & 0xFFFF)))}; }
-                else { if (w >> 12 & 1) { x.v += gr[q].v; x.sure &= gr[q].sure; } if (k == 2) { write(at, {base.v + x.v, base.sure && x.sure}, r); continue; } if (w >> 16 & 1) { x.v += base.v; x.sure &= base.sure; } if (k == 0) x = read(x, 4); }
+                else { if (w >> 12 & 1) { x.v += gr[q].v; x.sure &= gr[q].sure; } if (k == 2) { if (r.sure && !(r.v & 3)) kept.insert(r.v); write(at, {base.v + x.v, base.sure && x.sure}, r); continue; } if (w >> 16 & 1) { x.v += base.v; x.sure &= base.sure; } if (k == 0) x = read(x, 4); }
                 if (w >> 20 & 1) { x.v += r.v; x.sure &= r.sure; } if (guess) x.sure = false; r = x; continue; }
             if (g == 3) { const u32 b = v & 15, s = w >> 20 & 3; 
                 if (t >= 2) { if (s == 1) continue;
@@ -114,13 +114,13 @@ bool Lift::pokes(const char* text) {
 }
 bool Lift::codes(const vector<CodeList>& lists) {
     auto piece = [&](u32 from, u32 to) { if (im.codes == int(sizeof im.code / sizeof *im.code)) { fprintf(stderr, "too many pieces of code\n"); return false; } im.code[im.codes++] = {from, to}; return true; };
-    vector<game::Range> all; std::map<u32, u32> put; vector<std::pair<u32, vector<uint8_t>>> rest;
+    vector<game::Range> all; std::map<u32, u32> put; vector<std::pair<u32, vector<uint8_t>>> rest; std::set<u32> kept;
     for (auto& c : lists) {
         const auto& gct = c.gct; const u32 list = c.from;
         if (gct.size() < 16 || gct.size() > c.to - c.from || game::be32(&gct[0]) != 0x00D0C0DEu || game::be32(&gct[4]) != 0x00D0C0DEu) { fprintf(stderr, "not a code list, or too long\n"); return false; }
         memcpy(&mem[list - game::MEM1], gct.data(), gct.size());
         Walk w{*this, list, u32(gct.size())}; w.put = put; if (!w.walk()) { fprintf(stderr, "the code list is broken\n"); return false; }
-        put = w.put; put.insert({0, 0});
+        put = w.put; put.insert({0, 0}); kept.insert(w.kept.begin(), w.kept.end());
         for (auto& r : w.bodies) { if (!piece(r.from, r.to)) return false; all.push_back(r); }
         for (u32 a : w.small) { if (!piece(a, a + 4)) return false; all.push_back({a, a + 4}); laid.push_back({a, a + 4}); entries.insert(a); }
         for (auto& e : w.away) if (!instructions(e.second)) rest.push_back(e); else {
@@ -129,6 +129,17 @@ bool Lift::codes(const vector<CodeList>& lists) {
         printf("a code list of %zu lines at %08X\n", gct.size() / 8 - 1, list);
         for (auto& e : w.n) { printf("%8d %s", e.second, e.first.c_str()); if (e.first[0] >= 'A' && e.first[0] <= 'Z') for (size_t k = 0; k < w.where[e.first].size() && k < (getenv("LIFT_CODES_ALL") ? 4000 : 8); k++) printf(" %08X", w.where[e.first][k]); puts(""); }
     }
+    // functions in the lists that are only reached by their address: from a table, or put together in a register
+    { auto is = [&](u32 a) { for (int k = 0; k < im.codes; k++) if (a >= im.code[k].from && a < im.code[k].to) return true; return false; }; auto in = [&](u32 a) { for (auto& c : lists) if (a >= c.from && a < c.from + c.gct.size()) return true; return false; };
+      auto word = [&](u32 a) { return game::be32(&mem[a - game::MEM1]); }; std::set<u32> done; int n = 0;
+      for (bool more = true; more;) { more = false; std::set<u32> look = kept;
+        for (auto& c : lists) for (u32 a = c.from; a + 4 <= c.from + c.gct.size(); a += 4) { const u32 v = word(a); if (!(v & 3) && in(v)) look.insert(v); }
+        for (size_t r = 0; r < all.size(); r++) for (u32 a = all[r].from + 4; a < all[r].to; a += 4) { const u32 w = word(a); if (w >> 26 != 24 && w >> 26 != 14) continue; const u32 s = w >> 26 == 24 ? w >> 21 & 31 : w >> 16 & 31;
+            for (u32 q = a - 4; q >= all[r].from && q + 64 > a; q -= 4) { const u32 p = word(q); if (p >> 26 == 15 && (p >> 21 & 31) == s && !(p >> 16 & 31)) { const u32 v = w >> 26 == 24 ? p << 16 | (w & 0xFFFF) : (p << 16) + u32(int32_t(int16_t(w))); if (!(v & 3) && in(v)) look.insert(v); break; } } }
+        for (u32 v : look) { if (!in(v) || is(v) || !done.insert(v).second) continue; u32 end = 0;
+            for (u32 a = v; in(a) && !is(a) && a < v + 0x2000; a += 4) { const u32 w = word(a), op = w >> 26; if (op < 7 || op == 9 || op == 22 || op == 30 || op == 57 || op == 58 || op == 61 || op == 62) { if (w >> 26 != 4) break; } if (w == 0x4E800020u || w == 0x4E800420u || (op == 18 && !(w & 1))) end = a + 4; }
+            if (!end || end < v + 8) continue; if (!piece(v, end)) return false; all.push_back({v, end}); entries.insert(v); more = true; printf("%s%08X-%08X", n++ ? " " : "functions reached by their address: ", v, end); } }
+      if (n) puts(""); }
     // what does not go back by itself, but is jumped to
     { std::set<u32> to; for (int k = 0; k < im.codes; k++) for (u32 a = im.code[k].from; a < im.code[k].to; a += 4) { const u32 v = game::be32(&mem[a - game::MEM1]); if (v >> 26 == 18) to.insert(game::branch(a, v)); }
       for (auto& e : rest) { const u32 end = (e.first + u32(e.second.size())) & ~3u; auto t = to.lower_bound(e.first); if (t == to.end() || *t >= end || e.second.size() < 8) continue; memcpy(&mem[e.first - game::MEM1], e.second.data(), e.second.size()); if (!piece(e.first, end)) return false; all.push_back({e.first, end}); laid.push_back({e.first, end}); entries.insert(e.first); printf("a piece that is jumped to: %08X, %zu bytes\n", e.first, e.second.size()); } }
