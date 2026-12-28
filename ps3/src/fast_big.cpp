@@ -147,3 +147,93 @@ uint64_t fast_skin(uint32_t to, uint32_t turns, uint32_t from, uint32_t flags, u
     }
     return 0;
 }
+
+// ---- what an animation says about one bone at one moment: its size, its angles and its place
+float fast_key4(uint32_t, float), fast_key6(uint32_t, float); uint32_t fast_angles(uint32_t, float, float, float);
+namespace big_ones {
+// The moment, also as the bits it lies in memory with: they rise with it, and whole numbers are compared without waiting
+struct Moment { float t; int32_t bits; };
+// Between two keys of twelve bytes: the time, the number, the slope
+float key12(uint32_t data, const Moment& m) {
+    const uint32_t n = r16(data), first = data + 8, last = first + 12 * (n - 1);
+    if (m.t <= f(first)) return f(first + 4);
+    if (f(last) <= m.t) return f(last + 4);
+    uint32_t k = first; const int32_t lowest = int32_t(r32(first));
+    if (lowest >= 0) { for (uint32_t left = n; left > 1;) { const uint32_t half = left >> 1; k += (half * 12) & ~uint32_t((m.bits - int32_t(r32(k + 12 * half))) >> 31); left -= half; } }
+    else while (f(k + 12) <= m.t) k += 12;
+    const float t0 = f(k), v0 = f(k + 4); if (m.t == t0) return v0;
+    const float since = m.t - t0, long_ = f(k + 12) - t0, fall = v0 - f(k + 16); float r = float(estimate_res(long_)); r = less(long_, r * r, r + r);
+    const float s = since * r, back = minus(since, r, 1.0f), a = minus(2.0f, s, 3.0f) * fall, b = sum(back, f(k + 8), s * f(k + 20));
+    return sum(since * back, b, sum(s, s * a, v0));
+}
+// Three numbers, each one a constant or a curve. kind: 0 constants, 1 to 3 keys of 4, 6 and 12 bytes
+struct Three { float x, y, z; };
+inline float number(uint32_t at_, bool constant, int kind, uint32_t data, const Moment& m) {
+    if (constant) return f(at_); const uint32_t c = data + r32(at_); return kind == 1 ? fast_key4(c, m.t) : kind == 2 ? fast_key6(c, m.t) : key12(c, m);
+}
+inline Three three(uint32_t at_, uint32_t constants, int kind, uint32_t data, const Moment& m) {
+    if (!kind) return {f(at_), f(at_ + 4), f(at_ + 8)};
+    return {number(at_, constants & 1, kind, data, m), number(at_ + 4, constants & 2, kind, data, m), number(at_ + 8, constants & 4, kind, data, m)};
+}
+// Every moment has its own number, of a byte, two or four
+float each_moment(uint32_t c, int size, uint32_t last, const Moment& m) {
+    const uint32_t at_ = size == 4 ? c : c + 8; const float by = size == 4 ? 0 : f(c), from = size == 4 ? 0 : f(c + 4);
+    const auto one = [&](uint32_t i) { return size == 4 ? f(at_ + 4 * i) : sum(by, float(size == 1 ? r8(at_ + i) : r16(at_ + 2 * i)), from); };
+    if (m.t <= 0.0f) return one(0);
+    const int e = (m.bits >> 23) - 127; const uint32_t i = e < 0 ? 0 : e > 15 ? 65535 : ((m.bits & 0x7FFFFF) | 0x800000) >> (23 - e);
+    if (last <= i) return one(last);
+    const float v = one(i), part = m.t - float(i); if (part == 0.0f) return v;
+    return sum(part, one((i + 1) & 65535) - v, v);
+}
+void one_bone(uint32_t info, uint32_t data, uint32_t to, const Moment& m) {
+    const uint32_t w = r32(data + 4), what = w >> 22 & 7; uint32_t p = data + 8, out = w & 0x1FFF;
+    if (what & 1) {
+        const int kind = w >> 25 & 3; Three s;
+        if (w & 16) { const float x = number(p, !kind || w & 0x2000, kind, data, m); s = {x, x, x}; p += 4; } else { s = three(p, w >> 13, kind, data, m); p += 12; }
+        f(to + 4, s.x); f(to + 8, s.y); f(to + 12, s.z);
+    } else { w32(to + 4, 0x3F800000u); w32(to + 8, 0x3F800000u); w32(to + 12, 0x3F800000u); }
+    if (what & 2) {
+        const int kind = w >> 27 & 7; Three a = {0, 0, 0};
+        if (kind < 4) a = three(p, w >> 16, kind, data, m);
+        else if (kind < 7) { const uint32_t last = r16(info); const int size = 1 << (kind - 4); const auto one = [&](uint32_t at_, uint32_t constant) { return constant ? f(at_) : each_moment(data + r32(at_), size, last, m); }; a = {one(p, w & 0x10000), one(p + 4, w & 0x20000), one(p + 8, w & 0x40000)}; }
+        if (kind < 7) p += 12;
+        const float by = f(game::SDA2 - 24864); fast_angles(to + 28, by * a.x, by * a.y, by * a.z); f(to + 16, a.x); f(to + 20, a.y); f(to + 24, a.z); out |= 0x80000000u;
+        if (!(what & 4)) { w32(to + 40, 0); w32(to + 56, 0); w32(to + 72, 0); }
+    } else for (int n = 0; n < 12; n++) w32(to + 28 + 4 * n, n % 5 ? 0 : 0x3F800000u);
+    if (what & 4) { const Three s = three(p, w >> 19, w >> 30, data, m); f(to + 40, s.x); f(to + 56, s.y); f(to + 72, s.z); }
+    w32(to, out);
+}
+constexpr uint32_t OF_ONE = 0x8019B74Cu;    // what an animation that is not mixed answers with
+inline uint32_t bone_of(uint32_t animation, uint32_t to, uint32_t i) {
+    const uint32_t k = r16(r32(animation + 20) + 2 * i); if (k & 0xC000) { w32(to, 0); return to; }
+    if (const uint32_t ready = r32(animation + 48)) return ready + 76 * k;
+    const uint32_t file = r32(animation + 44), d = file + r32(file + 16); one_bone(file + 28, d + r32(d + 16 * (k + 1) + 20), to, {f(animation + 24), int32_t(r32(animation + 24))}); return to;
+}
+}
+uint64_t fast_bone_of(uint32_t animation, uint32_t to, uint32_t i, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) { return big_ones::bone_of(animation, to, i); }
+// The same where up to a few animations are mixed; mostly only one of them has a say
+uint64_t fast_mixed_bone(uint32_t mix, uint32_t to, uint32_t i, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {
+    using namespace big_ones; const int32_t many = int32_t(r32(mix + 24)); const uint32_t all = r32(mix + 28), shares = r32(mix + 32); uint32_t only = 0;
+    for (int32_t n = 0; n < many; n++) { const uint32_t a = r32(all + 4 * n); if (!a || !(r32(shares + 4 * n) << 1) || r16(r32(a + 20) + 2 * i) & 0xC000) continue; if (only) return NOT_OURS; only = a; }
+    if (!only) { w32(to, 0); return to; }
+    if (r32(r32(only) + 56) != OF_ONE) return NOT_OURS;
+    return bone_of(only, to, i);
+}
+
+// ---- a bone's matrix from the one it hangs on, with the sizes of both
+namespace big_ones {
+inline void sized(uint32_t to, uint32_t m, uint32_t s) { const float x = f(s), y = f(s + 4), z = f(s + 8); for (int i = 0; i < 3; i++, m += 16, to += 16) { const float a = f(m), b = f(m + 4), c = f(m + 8); const uint32_t d = r32(m + 12); f(to, a * x); f(to + 4, b * y); f(to + 8, c * z); w32(to + 12, d); } }
+}
+uint64_t fast_bone(uint32_t to, uint32_t size, uint32_t up, uint32_t up_size, uint32_t flags, uint32_t what, uint32_t, uint32_t, uint32_t stack) {
+    using namespace big_ones; const uint32_t w = r32(what); const bool plain = flags & 0x40000000u;
+    if (w & 6) { if (plain) copy(up, to, 6); else sized(to, up, up_size); }
+    else if (w & 0x20) {
+        if (plain) { const float x = f(what + 40), y = f(what + 56), z = f(what + 72); for (int i = 0; i < 3; i++) { const uint32_t m = up + 16 * i, o = to + 16 * i; const float t = sum(f(m + 8), z, f(m) * x) + (f(m + 12) + f(m + 4) * y); copy(m, o, 2); f(o + 12, t); } }
+        else { const uint32_t t = (stack - 64) & ~15u; for (int i = 0; i < 3; i++) { const float s = f(up_size + 4 * i); for (int k = 0; k < 16; k += 4) f(t + 16 * i + k, f(what + 28 + 16 * i + k) * s); } fast_concat(up, t, to); }
+    }
+    else if (plain) fast_concat(up, what + 28, to);
+    else { sized(to, up, up_size); fast_concat(to, what + 28, to); }
+    if (w & 8) { const uint32_t one = r32(game::SDA2 - 24456); w32(size, one); w32(size + 4, one); w32(size + 8, one); flags |= 0x40000000u; }
+    else { const uint32_t x = r32(what + 4), y = r32(what + 8), z = r32(what + 12); w32(size, x); w32(size + 4, y); w32(size + 8, z); flags &= 0x3FFFFFFFu; }
+    return w & 0x10 ? flags | 0x10000000u : flags & 0x0FFFFFFFu;
+}

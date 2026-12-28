@@ -2,8 +2,11 @@
 # game_object.sh <disc> [hle.bin]: the game's code from your own disc as an object file for the linker. Stays on this computer.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); O=$R/out/game; mkdir -p "$O"
-sh "$R/tools/lift/build.sh"  # always: one from another version makes code that does not fit the rest
-"$R/out/liftx" "$1" "$O" $2 $3
+# Always from what was committed last, which is what the rest was built from: a file that is being worked on makes code that
+# does not fit the rest. TREE=1 takes the files as they are.
+S=$R/out/from; X=$S/out/liftx; if [ -n "$TREE" ]; then sh "$R/tools/lift/build.sh"; X=$R/out/liftx
+else rm -rf "$S"; mkdir -p "$S/out/lift"; git -C "$R" archive HEAD tools ps3 | tar x -C "$S"; clang++ -std=c++17 -O2 -ffp-contract=off -w -o "$X" "$S"/tools/lift/{lift,codes,order,main}.cpp "$S/ps3/src/game_image.cpp"; fi
+"$X" "$1" "$O" $2 $3
 cat > "$O/game.s" <<S
     .section ".text.game","ax"
     .align 7

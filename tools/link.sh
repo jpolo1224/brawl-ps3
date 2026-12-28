@@ -59,5 +59,15 @@ tail -3 "$O/link.log"
 "$B-size" "$R/out/game.elf"
 grep -qE "0x0*10280 +ps3_game_code" "$O/game.map" || { echo "the game's code lies elsewhere than CODE_AT in tools/lift/lift.h says"; exit 1; }
 python3 -I "$R/tools/ctors.py" "$R/out/game.elf"
+# The game's code knows our pieces by their number: the tables have to be as long as the lists it was made with
+G=$O/../from/ps3/src/game_image.h; [ -z "$TREE" ] || G=$R/ps3/src/game_image.h
+"$B-nm" -S "$R/out/game.elf" > "$O/sizes.txt"; python3 -I - "$G" "$O/sizes.txt" <<'P'
+import re, sys
+s = open(sys.argv[1]).read(); size = {q[3]: int(q[1], 16) // 8 for q in (l.split() for l in open(sys.argv[2])) if len(q) == 4}
+for name, table in (('HOOKS', 'ps3_hooks'), ('BIG', 'ps3_big')):
+    n = len(re.findall('0x[0-9A-Fa-f]{8}u', re.search(r'\b%s\[\] = \{(.*?)\};' % name, s, re.S)[1]))
+    print(table, size.get(table), 'of', n)
+    if size.get(table) != n: sys.exit('the game\'s code and our pieces are from two versions')
+P
 "$B-objcopy" --strip-debug "$R/out/game.elf" "$O/small.elf"
 python3 -I "$R/tools/finish.py" "$O/small.elf" "$R/out/game/tables.bin" "$R/out/EBOOT.BIN"
