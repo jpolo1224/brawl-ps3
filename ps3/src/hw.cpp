@@ -9,7 +9,7 @@
 #include <sys/thread.h>
 #include <unistd.h>
 
-void dsp_mail(uint32_t mail); bool dsp_answer(uint32_t* mail, bool take); void dsp_reset(); bool dsp_frame();  // dsp.cpp
+void dsp_mail(uint32_t mail); bool dsp_answer(uint32_t* mail, bool take); void dsp_reset(); bool dsp_frame(), dsp_busy();  // dsp.cpp
 namespace {
 // ---- the clock: what happens at a time of its own rings the kernel
 constexpr uint64_t FIELD = TICKS * 1001 / 60000;  // a refresh
@@ -48,6 +48,7 @@ void blocks() {
     const uint32_t n = s_blocks.load();
     if (n == s_blockSeen) return;
     if (!s_playing) { s_blockSeen = n; return; }
+    if (dsp_busy()) return;  // the next one is asked for when the last is mixed, as if that took no time
     // While the game's movie player works out a picture it takes no interrupt for tens of milliseconds. The blocks that came
     // due in that time follow one by one, each when the game is through with the one before: the ring in sound.cpp has some
     // in hand, and a movie goes by how much of its sound was played.

@@ -9,7 +9,7 @@ mkdir -p "$D/USRDIR"
 printf '\x66' | dd of="$R/build/stripped.elf" bs=1 seek=7 conv=notrunc 2>/dev/null # strip forgets which system it is for
 for f in ICON0.PNG PIC1.PNG; do [ ! -f "$R/art/$f" ] || cp "$R/art/$f" "$D/"; done
 python3 -I "$R/tools/sfo.py" "$D/PARAM.SFO" BTSTPS301 "btest"
-cp "$R/out/ci/spu/vtx_spu.elf" "$D/USRDIR/"
+cp "$R/out/ci/spu/vtx_spu.elf" "$R/out/ci/spu/sound_spu.elf" "$D/USRDIR/"
 # the packs: a program for each (out/packs/<name>.elf, from tools/link.sh with PACK=1), the list of its files, and the names to choose from
 if [ -f "$R/mods/versions.txt" ]; then
   cp "$R/mods/versions.txt" "$D/USRDIR/"
@@ -26,7 +26,7 @@ part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
   part "Roboto, the letters of the settings (Apache License 2.0)" "$R/ps3/licenses/Roboto.txt"
   part "PSL1GHT and its RSX library" "$R/ps3/gx/src/librsx/LICENSE"; } > "$D/USRDIR/licenses.txt"
 # nothing from the disc may ever ship as a file
-if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|licenses.txt|versions.txt|pack[0-9].(self|txt))'; then echo "a file that doesn't belong in the package"; exit 1; fi
+if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|sound_spu.elf|licenses.txt|versions.txt|pack[0-9].(self|txt))'; then echo "a file that doesn't belong in the package"; exit 1; fi
 python3 -I "$R/tools/package.py" "$R/build/stripped.elf" "$D" "$ID" "$R/tools-local/sign" "$R/out/btest.pkg"
 python3 -I "$R/tools/package.py" read "$R/out/btest.pkg" "$R/tools-local/sign"
 md5 "$R/out/btest.pkg"

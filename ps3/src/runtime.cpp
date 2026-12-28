@@ -304,9 +304,9 @@ void ps3_missing(const char* name) {  // stands in for what has no PS3 version y
 }
 }
 // The console's own menu takes over the screen, the sound and the SPUs. So they are at rest before the program ends.
-extern "C" void rsx_quiet(void); extern "C" void spu_vtx_quiet(void);
+extern "C" void rsx_quiet(void); extern "C" void spu_vtx_quiet(void); void dsp_quiet();
 [[noreturn]] void ps3_quit(const char* why) {
     ps3_log("[ps3] closed %s\n", why);
     ps3_sound_quiet(); rsx_quiet(); usleep(60000);
-    spu_vtx_quiet(); _exit(0);
+    dsp_quiet(); spu_vtx_quiet(); _exit(0);
 }

@@ -49,7 +49,50 @@ inline bool Plain(uint16_t volume, uint16_t delta, uint32_t n) {
 #ifdef __ALTIVEC__
 typedef __vector signed short VS;
 typedef __vector signed int VI;
+#endif
+#ifdef __SPU__
+#include <spu_intrinsics.h>
+typedef __vector signed short VS;
+typedef __vector signed int VI;
+typedef __vector unsigned char VB;
+#endif
+#if defined(__ALTIVEC__) || defined(__SPU__)
+#define AX_EIGHT
 inline bool Fits(const void* a, const void* b, uint32_t n) { return g_eight && n && !(n & 7) && !((uintptr_t(a) | uintptr_t(b)) & 15); }
+#endif
+#ifdef __SPU__
+// The same on an SPU. Its products are of every other number, so what belongs together is put side by side again
+inline VS anywhere(const int16_t* p) { const uintptr_t a = uintptr_t(p); const VS* v = reinterpret_cast<const VS*>(a & ~uintptr_t(15)); const int o = a & 15; return spu_or(spu_slqwbyte(v[0], o), spu_rlmaskqwbyte(v[1], o - 16)); }
+static const VB s_first = {0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23}, s_then = {8, 9, 10, 11, 24, 25, 26, 27, 12, 13, 14, 15, 28, 29, 30, 31}, s_low = {2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31};
+inline VI held(VI x) { const VI top = spu_splats(0x7fff), low = spu_splats(-0x8000); x = spu_sel(x, top, spu_cmpgt(x, top)); return spu_sel(x, low, spu_cmpgt(low, x)); }
+inline void PolyphaseEight(const int16_t* in, uint32_t pos, uint32_t ratio, const int16_t* coeffs, int16_t* out, uint32_t n) {
+    static const VB firsts = {0, 1, 2, 3, 16, 17, 18, 19, 4, 5, 6, 7, 20, 21, 22, 23}, pairs = {0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23}, others = {8, 9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 27, 28, 29, 30, 31};
+    for (uint32_t i = 0; i < n; i += 8) {
+        VI m[8];
+        for (int j = 0; j < 8; j++) { const VS w = anywhere(in + (pos >> 16)), c = anywhere(coeffs + ((pos & 0xffffu) >> 9 << 2)); pos += ratio; m[j] = spu_add(spu_mule(w, c), spu_mulo(w, c)); }   // its first two
+        VI t[2];
+        for (int q = 0; q < 2; q++) {   // the first halves of four sums, and the second ones
+            const VI a = spu_shuffle(m[4 * q], m[4 * q + 1], firsts), b = spu_shuffle(m[4 * q + 2], m[4 * q + 3], firsts);
+            t[q] = held(spu_rlmaska(spu_add(spu_shuffle(a, b, pairs), spu_shuffle(a, b, others)), -15));
+        }
+        *reinterpret_cast<VS*>(out + i) = VS(spu_shuffle(t[0], t[1], s_low));
+    }
+}
+struct Volumes { VS now, step; Volumes(uint16_t volume, uint16_t delta) { for (int k = 0; k < 8; k++) now = spu_insert(int16_t(volume + k * delta), now, k); step = spu_splats(int16_t(8 * delta)); } };
+inline void AddEight(int32_t* out, const int16_t* in, uint32_t n, uint16_t volume, uint16_t delta) {
+    VI* o = reinterpret_cast<VI*>(out); const VS* s = reinterpret_cast<const VS*>(in); const bool whole = volume == 0x8000; Volumes v(volume, delta);
+    for (uint32_t i = 0; i < n; i += 8, o += 2, s++) {
+        VI e, d; if (whole) { e = spu_rlmaska(VI(*s), -16); d = spu_extend(*s); } else { e = spu_rlmaska(spu_mule(*s, v.now), -15); d = spu_rlmaska(spu_mulo(*s, v.now), -15); v.now = spu_add(v.now, v.step); }
+        o[0] = spu_add(o[0], spu_shuffle(e, d, s_first)); o[1] = spu_add(o[1], spu_shuffle(e, d, s_then));
+    }
+}
+inline void ScaleEight(int16_t* in, uint32_t n, uint16_t volume, uint16_t delta) {
+    if (volume == 0x8000) return;
+    VS* s = reinterpret_cast<VS*>(in); Volumes v(volume, delta);
+    for (uint32_t i = 0; i < n; i += 8, s++) { const VI e = spu_rlmaska(spu_mule(*s, v.now), -15), d = spu_rlmaska(spu_mulo(*s, v.now), -15); v.now = spu_add(v.now, v.step); *s = VS(spu_shuffle(spu_shuffle(e, d, s_first), spu_shuffle(e, d, s_then), s_low)); }
+}
+#endif
+#ifdef __ALTIVEC__
 inline void PolyphaseEight(const int16_t* in, uint32_t pos, uint32_t ratio, const int16_t* coeffs, int16_t* out, uint32_t n) {
     const VI zero = vec_splat_s32(0); const __vector unsigned int by = vec_splat_u32(15);
     for (uint32_t i = 0; i < n; i += 8) {
@@ -92,26 +135,26 @@ inline void ScaleEight(int16_t* s, uint32_t n, uint16_t volume, uint16_t delta) 
 inline bool MixAdd(int32_t* out, const int16_t* in, uint32_t n, uint16_t volume, uint16_t delta, int16_t& last) {
     if (!n) return true;
     if (!volume && !delta) { last = 0; return true; }
-#ifdef __ALTIVEC__
+#ifdef AX_EIGHT
     if (Fits(out, in, n) && Plain(volume, delta, n)) { AddEight(out, in, n, volume, delta); last = int16_t((int32_t(in[n - 1]) * int32_t(uint16_t(volume + delta * (n - 1)))) >> 15); return true; }
 #endif
     return false;
 }
 inline bool Scale(int16_t* s, uint32_t n, uint16_t volume, uint16_t delta) {
-#ifdef __ALTIVEC__
+#ifdef AX_EIGHT
     if (Fits(s, s, n) && Plain(volume, delta, n)) { ScaleEight(s, n, volume, delta); return true; }
 #endif
     return false;
 }
 inline void Voice(const int16_t* in, uint32_t pos, uint32_t ratio, const int16_t* coeffs, int16_t* out, uint32_t n) {
-#ifdef __ALTIVEC__
+#ifdef AX_EIGHT
     if (Fits(out, out, n)) { PolyphaseEight(in, pos, ratio, coeffs, out, n); return; }
 #endif
     Polyphase(in, pos, ratio, coeffs, out, n);
 }
 // Once, with the game's own table (four times 128 places of four numbers)
-template <class Add, class Scaled> void Check(const int16_t* table, Add add, Scaled scaled) {
-#ifdef __ALTIVEC__
+template <class Add, class Scaled> bool Check(const int16_t* table, Add add, Scaled scaled) {
+#ifdef AX_EIGHT
     alignas(16) static int16_t in[1024], x[96], y[96]; alignas(16) static int32_t a[96], b[96];
     uint32_t seed = 12345, wrong = 0; auto next = [&seed] { seed = seed * 1103515245u + 12345u; return seed >> 8; };
     for (int k = 0; k < 0x800; k += 4) { int all = 0; for (int j = 0; j < 4; j++) all += table[k + j] < 0 ? -table[k + j] : table[k + j]; wrong += all > 0xffff; }
@@ -127,7 +170,7 @@ template <class Add, class Scaled> void Check(const int16_t* table, Add add, Sca
         if (Scale(x, 96, volume, delta)) { scaled(y, 96, volume, delta); wrong += std::memcmp(x, y, sizeof x) != 0; }
     }
     g_eight = !wrong;
-    ps3_log("[sound] eight at a time %s\n", wrong ? "is not the same: one at a time" : "is the same");
 #endif
+    return g_eight;
 }
 }
