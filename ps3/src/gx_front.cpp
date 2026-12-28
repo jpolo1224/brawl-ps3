@@ -546,7 +546,7 @@ void* thread(void*) {
     sysUtilRegisterCallback(SYSUTIL_EVENT_SLOT0, systemEvent, nullptr);
     uint64_t at = 0;
     for (;;) {
-        housekeeping();
+        housekeeping(); if (menu_front()) continue;
         const uint64_t to = s_written.load(std::memory_order_acquire);
         size_t used = 0;
         if (to != at) {

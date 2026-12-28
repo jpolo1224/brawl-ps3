@@ -3,6 +3,7 @@
 #include "menu.h"
 #include "ps3_runtime.h"
 #include "font.h"
+#include "import.h"
 #include "../gx/src/video/rsx/pad_pictures.h"
 #include <atomic>
 #include <cstdio>
@@ -10,7 +11,9 @@
 #include <cmath>
 #include <initializer_list>
 #include <vector>
+#include <sys/process.h>
 #include <sysutil/sysutil.h>
+#include <unistd.h>
 
 struct GxSink {  // ps3/gx/src/platform/ps3/renderer_glue.c
     void* ctx;
@@ -178,7 +181,9 @@ void paint() {
 }
 }
 bool menu_open;
+static bool s_choosing; static unsigned s_held;
 void menu_input(unsigned held) {
+    if (s_choosing) { s_held = held; return; }
     static unsigned was; static int again; unsigned hit = held & ~was; was = held;
     if (hit & M_OPEN) { if (menu_open) close(); else { static bool made; if (!made) { made = true; pictures(); } menu_open = true; s_row = 0; } hit = 0; }
     if (!menu_open) { if (s_newest.load(std::memory_order_relaxed) >= 0) s_newest.store(-1, std::memory_order_release); return; }
@@ -240,4 +245,75 @@ void menu_play() {
         }
     }
     gx_overlay_end();
+}
+
+// ---- the start: which version to play
+namespace {
+std::atomic<int> s_front{0};  // 1: the graphics thread shows it
+constexpr float WIDE = 520, HIGH = 330, BETWEEN = 40;
+void middle(float x, float y, float size, const std::string& s, uint32_t c, uint32_t d) { text(x - wide(s.c_str(), size) / 2, y, size, s.c_str(), c, d); }
+uint32_t faint(uint32_t c, float a) { return (c & ~255u) | uint32_t(float(c & 255) * a); }
+void paintChoice(const std::vector<Version>& all, float at, float now, float dark, const char* note) {
+    int k = 0; while (k == s_newest.load() || k == s_playing.load() || k == s_before.load()) k++;
+    s_to = reinterpret_cast<Corner*>(ram(CORNERS + uint32_t(k) * LIST_BYTES)); s_n = 0; s_now = &s_list[k]; s_now->batches = 0;
+    constexpr uint32_t WHITE = 0xFFFFFFFFu; static const uint32_t TOP[] = {0xD8453CFFu, 0x3F7FE0FFu, 0x35A877FFu, 0x8A55CCFFu}, LOW[] = {0x7A1420FFu, 0x17337EFFu, 0x0F5548FFu, 0x3E1F78FFu};
+    box(0, 0, 1280, 360, 0x0B1024FFu, 0x1A2350FFu); box(0, 360, 1280, 360, 0x1A2350FFu, 0x070A18FFu);
+    for (int i = 0; i < 46; i++) {  // small lights that rise
+        const float r = float(i * 7919 % 101) / 101, s = 3 + r * 9, x = float(i * 4561 % 1280) + 24 * sinf(now * (.2f + r * .3f) + float(i)), y = 740 - fmodf(now * (12 + 30 * r) + float(i * 3571 % 760), 780);
+        put(0, x, y, s, s, ROUND_X, ROUND_Y, ROUND, ROUND, faint(0xBFD4FFFFu, .10f + .22f * r), faint(0xBFD4FFFFu, .10f + .22f * r));
+    }
+    middle(640, 70, 46, "Choose a version", WHITE, 0xC8D6FFFFu);
+    const float n = float(all.size()), step = WIDE + BETWEEN, all_ = n * step - BETWEEN, from = all_ <= 1200 ? 640 - all_ / 2 : 640 - WIDE / 2 - at * step;
+    for (size_t i = 0; i < all.size(); i++) {
+        float near = 1 - fabsf(float(i) - at); if (near < 0) near = 0;
+        const float big = .94f + .06f * near, w = WIDE * big, h = HIGH * big, x = from + float(i) * step + (WIDE - w) / 2, y = 190 + (HIGH - h) / 2, a = (all[i].here ? 1.0f : .45f) * (.62f + .38f * near);
+        const float glow = near * (.75f + .25f * sinf(now * 3.2f));
+        if (near > 0) for (int g = 3; g; g--) round(x - 5 * float(g), y - 5 * float(g), w + 10 * float(g), h + 10 * float(g), 34 + 5 * float(g), faint(0xFFE07AFFu, .16f * glow), faint(0xFFB53CFFu, .16f * glow));
+        round(x + 6, y + 10, w, h, 34, 0x00000070u, 0x00000070u);
+        round(x, y, w, h, 34, mix(0x10152AFFu, TOP[i & 3] | 255u, a), mix(0x0A0D1CFFu, LOW[i & 3] | 255u, a));
+        round(x + 10, y + 10, w - 20, h * .42f, 26, 0xFFFFFF24u, 0xFFFFFF04u);
+        outline(x + 4, y + 4, w - 8, h - 8, 30, faint(near > .5f ? 0xFFE9A8FFu : WHITE, .35f + .6f * near));
+        float size = 64; while (size > 30 && wide(all[i].name.c_str(), size) > w - 60) size -= 2;
+        middle(x + w / 2 + 2, y + h / 2 - size * .72f + 4, size, all[i].name, 0x00000090u, 0x00000090u); middle(x + w / 2, y + h / 2 - size * .72f, size, all[i].name, faint(WHITE, .5f + .5f * a), faint(0xE4ECFFFFu, .5f + .5f * a));
+        middle(x + w / 2, y + h - 74, 25, all[i].here ? all[i].about : "Not on this console yet", faint(WHITE, .5f + .35f * a), faint(WHITE, .5f + .35f * a));
+    }
+    if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 566, w, 46, 23, 0x000000A0u, 0x000000A0u); middle(640, 574, 24, note, 0xFFE9A8FFu, 0xFFE9A8FFu); }
+    middle(640, 640, 24, all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", 0xFFFFFFC0u, 0xFFFFFFC0u);
+    if (dark > 0) box(0, 0, 1280, 720, uint32_t(255 * (dark > 1 ? 1 : dark)));
+    s_newest.store(k, std::memory_order_release);
+}
+}
+bool menu_front() {
+    if (s_front.load(std::memory_order_acquire) != 1) return false;
+    const GxSink& s = *mkw_renderer_sink(); uint32_t a, b; gx_overlay_begin(&a, &b);
+    const auto bp = [&](uint32_t r, uint32_t v) { s.load_bp(s.ctx, r << 24 | (v & 0xFFFFFFu)); };
+    bp(0x49, 0); bp(0x4A, 639 | 479 << 10); bp(0x43, 0); menu_play();
+    bp(0x40, 7 << 1 | 1); bp(0x41, 0x18); bp(0x4B, 0); bp(0x4D, 40); bp(0x4E, 256); bp(0x4F, 0); bp(0x50, 0); bp(0x51, 0xFFFFFF); bp(0x52, 0x4800);
+    gx_overlay_end(); return true;
+}
+#define CHOSEN_AT PS3_USRDIR "/data/version.txt"
+void menu_choose() {
+    const std::vector<Version> all = import_versions(); if (all.size() < 2) return;
+    int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
+    if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
+    if (test < 0) {
+        pictures(); s_choosing = true; float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
+        for (;;) {
+            const float t = float(ticks() - from) / float(TICKS); paintChoice(all, at, t, dark, note); s_front.store(1, std::memory_order_release);
+            usleep(16000); input_field(); const unsigned hit = s_held & ~was; was = s_held;
+            if (go) { if ((dark += .05f) >= 1.15f) break; continue; }
+            if (dark > 0) dark -= .06f;
+            if (hit & (M_LEFT | M_RIGHT)) { now = (now + (hit & M_RIGHT ? 1 : int(all.size()) - 1)) % int(all.size()); note = ""; }
+            if (hit & M_OK) { if (all[size_t(now)].here) go = true; else note = "Put this pack's own files on a USB drive, plug it in and start again."; }
+            at += (float(now) - at) * .25f;
+        }
+        s_front.store(0, std::memory_order_release); s_choosing = false; usleep(50000); s_newest.store(-1);
+        if (FILE* f = fopen(CHOSEN_AT, "w")) { fprintf(f, "%d\n", now); fclose(f); }
+    } else now = test;
+    ps3_log("[ps3] version %d\n", now);
+    if (!all[size_t(now)].program.empty() && all[size_t(now)].here) {
+        const std::string p = PS3_USRDIR "/" + all[size_t(now)].program; fflush(stderr);
+        sysProcessExitSpawn2(p.c_str(), nullptr, nullptr, nullptr, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M);
+        ps3_quit("the other program does not start");
+    }
 }

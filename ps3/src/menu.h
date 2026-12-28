@@ -9,3 +9,7 @@ enum { M_UP = 1, M_DOWN = 2, M_LEFT = 4, M_RIGHT = 8, M_OK = 16, M_BACK = 32, M_
 extern bool menu_open;
 void menu_input(unsigned held);  // once a refresh, by the thread that reads the controller; it also draws the menu up
 void menu_play();                // by the graphics thread, before a finished picture is copied out
+
+// The start: which version to play (import.h). menu_choose returns when the game itself was chosen, and starts the other programs.
+void menu_choose();   // by the thread that starts the game, after gx::start()
+bool menu_front();    // by the graphics thread, before the game's commands: draws one picture, or says there is nothing to choose

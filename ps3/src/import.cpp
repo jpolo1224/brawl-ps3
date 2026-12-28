@@ -285,3 +285,70 @@ bool import_files() {
     }
     return true;
 }
+
+// ---- packs
+namespace {
+#define PACKS PS3_USRDIR "/pack"
+struct Piece { std::string path; uint64_t size; uint32_t sum; };
+std::vector<std::string> split(const char* line) {
+    std::vector<std::string> out(1); for (; *line && *line != '\n' && *line != '\r'; line++) if (*line == '|') out.emplace_back(); else out.back() += *line;
+    return out;
+}
+std::vector<Piece> pieces(const std::string& list) {
+    std::vector<Piece> out; char line[512]; FILE* f = fopen((PS3_USRDIR "/" + list).c_str(), "r"); if (!f) return out;
+    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() == 3) out.push_back({w[0], strtoull(w[1].c_str(), nullptr, 10), uint32_t(strtoul(w[2].c_str(), nullptr, 16))}); }
+    fclose(f); return out;
+}
+std::string checked(const Version& v) { return PACKS "/" + v.list + ".checked"; }
+// The folder on a drive that holds the first file of the list
+bool find(const std::string& dir, int depth, int& left, const std::string& first, std::string* found) {
+    if (sizeOf(dir + first) >= 0) { *found = dir; return true; }
+    if (depth <= 0 || left-- <= 0) return false;
+    for (const std::string& n : names(dir)) { alive(); if (isFolder(dir + "/" + n) && find(dir + "/" + n, depth - 1, left, first, found)) return true; }
+    return false;
+}
+void folders(const std::string& root, const std::string& path) { for (size_t i = 1; (i = path.find('/', i)) != std::string::npos; i++) mkdir((root + path.substr(0, i)).c_str(), 0777); }
+// Every file of the pack at its size and with its check number, on the console already (from is empty) or copied from a drive
+bool take(const Version& v, const std::vector<Piece>& all, const std::string& from) {
+    uint64_t bytes = 0, there = 0; for (const Piece& p : all) { bytes += p.size; there += uint64_t(std::max<int64_t>(sizeOf(PACKS + p.path), 0)); }
+    if (!from.empty() && room() + there < bytes + SPARE) { enough(bytes - std::min(there, bytes)); return false; }
+    char* piece = static_cast<char*>(memalign(128, PIECE)); if (!piece) return false;
+    std::string bad; bool ok = true;
+    {
+        const std::string say = from.empty() ? "Checking the files of " + v.name + ". This is only done once." : "Copying " + v.name + " to the console. This is only done once.\nLeave the USB drive plugged in.";
+        Bar bar(say.c_str(), bytes); if (!from.empty()) mkdir(PACKS, 0777);
+        for (const Piece& p : all) {
+            Sum sum;
+            if (from.empty()) {
+                FILE* f = fopen((PACKS + p.path).c_str(), "rb"); if (f) setvbuf(f, nullptr, _IONBF, 0);
+                for (size_t n; f && (n = fread(piece, 1, PIECE, f)) > 0;) { sum.add(piece, n); bar.add(n); }
+                if (f) fclose(f); else { bad = p.path; break; }
+            } else {
+                if (sizeOf(from + p.path) != int64_t(p.size)) { bad = p.path; break; }  // before anything is written over
+                folders(PACKS, p.path);
+                if (!(ok = copy({from + p.path, p.size}, PACKS + p.path, piece, bar, sum))) break;
+            }
+            if (sum.value() != p.sum) { bad = p.path; break; }
+        }
+    }
+    free(piece);
+    ps3_log("[import] the pack: %s %s\n", ok && bad.empty() ? "whole" : ok ? "not the one this is made for:" : "could not be copied", bad.c_str());
+    if (!ok) ask(FAILED, false);
+    else if (!bad.empty() && !from.empty()) ask(("This is another version of " + v.name + ", or a file is damaged:\n\n" + bad.substr(0, 80) + "\n\nThis program needs: " + v.about).c_str(), false);
+    ok = ok && bad.empty(); if (ok) if (FILE* f = fopen(checked(v).c_str(), "w")) fclose(f);
+    return ok;
+}
+}
+std::vector<Version> import_versions() {
+    std::vector<Version> out; char line[512]; FILE* f = fopen(PS3_USRDIR "/versions.txt", "r"); if (!f) return out;
+    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() == 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; v.here = w[0].empty(); out.push_back(v); } }
+    fclose(f);
+    for (Version& v : out) if (!v.here && sizeOf(PS3_USRDIR "/" + v.program) > 0) {
+        if (sizeOf(checked(v)) >= 0) { v.here = true; continue; }
+        const std::vector<Piece> all = pieces(v.list); if (all.empty()) continue;
+        if (sizeOf(PACKS + all[0].path) == int64_t(all[0].size) && take(v, all, "")) { v.here = true; continue; }
+        std::string from; for (const std::string& d : drives()) { int left = 400; if (find(d, 2, left, all[0].path, &from)) break; }
+        if (!from.empty() && ask((v.name + " is on the USB drive.\n\nCopy it to the console?").c_str(), true)) v.here = take(v, all, from);
+    }
+    return out;
+}

@@ -2,17 +2,10 @@
 # disc_sums.py <folder of the extracted disc> > ps3/src/disc_sums.inc: a check number for every file of the disc, in the order of the
 # disc's own list (its folders have 0; the first one, which is the list's root, stands for the main program)
 import struct, sys, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from multiprocessing import Pool
 R = sys.argv[1]; l = open(R + '/sys/fst.bin', 'rb').read(); n = struct.unpack_from('>I', l, 8)[0]
-def check(p):  # import.cpp has the same
-    h = 0xCBF29CE484222325; M = (1 << 64) - 1
-    with open(p, 'rb') as f:
-        while True:
-            b = f.read(1 << 20)
-            if not b: break
-            b += bytes(-len(b) % 8)
-            for w in struct.unpack('>%dQ' % (len(b) // 8), b): h = ((h ^ w) * 0x100000001B3) & M
-    return (h >> 32 ^ h) & 0xFFFFFFFF
+from disc_sums_check import check
 if __name__ == '__main__':
     where = [R + '/sys/main.dol']; inside = [(n, R + '/files')]
     for i in range(1, n):
