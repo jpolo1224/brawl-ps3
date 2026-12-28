@@ -15,6 +15,7 @@ bool link_module(uint32_t mod, uint32_t bss) {
     game::Image im{}; im.mem = ram(game::MEM1);
     if (!game::link(im, all, count, *m, {ram(mod), 0})) { ps3_log("[module] %s: %s\n", m->name, im.error); return false; }
     ps3_fill_places(m->image, m->bss);
+    if (pack_code_came) pack_code_came();
 
     // the header, as a Wii's system leaves it
     const uint32_t last = at(LAST), table = mod + at(mod + 0x10);

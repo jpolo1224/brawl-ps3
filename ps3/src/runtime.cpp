@@ -69,6 +69,11 @@ bool ps3_map_memory() {
     return share(0x80000000u, (RAM_END - 0x80000000u) + (2u << 20)) /* the last two are for counting: ps3_report_counts */ && share(0x90000000u, 64u << 20) && share(0x9C000000u, 6u << 20);  // the last: gx_front.cpp
 }
 // The word at every place the game's code can jump to holds where that code went.
+bool ps3_is_place(uint32_t a) {
+    uint32_t i = 0, end = T.places;
+    while (i < end) { const uint32_t k = (i + end) / 2; if (T.place[2 * k] < a) i = k + 1; else end = k; }
+    return i < T.places && T.place[2 * i] == a;
+}
 void ps3_fill_places(uint32_t from, uint32_t to) {
     const uint32_t code = uint32_t(uintptr_t(ps3_game_code));
     uint32_t i = 0, end = T.places;  // they are in order

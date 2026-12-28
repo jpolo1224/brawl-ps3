@@ -35,12 +35,14 @@ inline void one(uint32_t a, const uint8_t* p, uint32_t s) {
 void write(uint32_t line, uint32_t a, const uint8_t* p, uint32_t s) {
     if (!inRam(a, s)) { if (s_wild++ < 8) ps3_log("[codes] %08x writes to %08x\n", unsigned(line), unsigned(a)); return; }
     if (s_install) { for (auto& l : s_laid) if (a >= l.from && a < l.to) { std::memcpy(ram(a), p, s); return; }
-        // numbers that a list keeps between two functions; the places the converted code goes by are put back over it after
-        for (uint32_t k = 0; k + 4 <= s; k += 4) if (code(a + k)) at(a + k) = game::be32(p + k); }
+    }
     uint8_t none = 0; uint8_t& kind = line >= LISTS && line < LISTS_END ? s_kind[(line - LISTS) / 8] : none;
     if (!kind || kind == 3) {
         uint8_t is = 0;
-        for (uint32_t k = 0; k < s;) { const uint32_t n = std::min(s - k, 4 - ((a + k) & 3)); const bool c = code(a + k); is |= c ? 2 : 1; if (!c) one(a + k, p + k, n); k += n; }
+        for (uint32_t k = 0; k < s;) { const uint32_t n = std::min(s - k, 4 - ((a + k) & 3)); const bool c = code(a + k); is |= c ? 2 : 1;
+            // Into code too, once: a list keeps numbers between functions, and reads them out of instructions. Not over what the converted code goes by
+            if (!c || !ps3_is_place((a + k) & ~3u)) one(a + k, p + k, n);
+            k += n; }
         kind = is; return;
     }
     if (kind == 2) return;
@@ -161,6 +163,7 @@ GAME_FUNCTION(0x8000192C, CodesBegin) { const uint64_t t = ticks(); State s; beg
 GAME_FUNCTION(0x80001930, CodesNext) { const uint64_t t = ticks(); State s{(c.gpr[15] + c.gpr[4] + 7) & ~7u, c.gpr[6], c.gpr[16], c.gpr[8]}; give(c, s); s_time += ticks() - t; return false; }
 
 void pack_was_read(uint32_t to, uint32_t n) { if (to < LISTS_END && to + n > LISTS) { ps3_fill_places(LISTS, LISTS_END); std::memset(s_kind, 0, sizeof s_kind); } }
+void pack_code_came() { std::memset(s_kind, 0, sizeof s_kind); }
 void pack_start() {
     pack_card_start();
     const uint32_t* t = ps3_tables_rest(); const uint32_t n = *t++;
@@ -172,7 +175,6 @@ void pack_start() {
     begin(s, true); while (walk(s)) s.pc += at(s.pc - 4) * 8;
     s = {SECOND + 8, 0x80000000u, 0x80000000u, 0}; while (walk(s)) s.pc += at(s.pc - 4) * 8;
     s_install = false; std::memset(s_kind, 0, sizeof s_kind);
-    for (uint32_t k = 0; k < s_codes; k++) if (s_code[k].from < LISTS) ps3_fill_places(s_code[k].from, std::min(s_code[k].to, LISTS));
     ps3_fill_places(LISTS, LISTS_END);
     for (auto& l : s_laid) { ps3_fill_places(l.from, l.to); l.is.assign(ram(l.from), ram(l.to)); }
     ps3_log("[codes] %u pieces of code laid down, %u stretches of code in all\n", unsigned(n), unsigned(s_codes));
