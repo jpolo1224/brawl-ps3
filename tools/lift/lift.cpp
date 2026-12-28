@@ -575,6 +575,8 @@ void Lift::run() {
             else if (i.x == 16) { E(mfs(2, 8)); E(Df(32, 2, 2, 0)); E(mts(2, 8)); E(w); note("jump looked up"); }
             else if (i.x == 528 && k && !ins[k].leader && ins[k - 1].at == pc - 4 && (ins[k - 1].w & 0xFC1FFFFFu) == 0x7C0903A6u && (w == 0x4E800421u || w == 0x4E800420u)) {
                 if (const u32 to = usual(pc); to && emit) { E(0x409E0000u | 12); buf.push_back({0x48000001u, to, 1}); E(0x48000000u | 8); note("straight to the usual one"); } E(w); }
+            else if (i.x == 528 && listed(pc)) {  // in a mod's own code: the register may still hold what the last jump by it has looked up
+                E(Df(36, 0, 13, ctx::T0)); E(mfs(2, 9)); E(0x7C000026u); E(Df(36, 0, 13, ctx::T0 + 4)); E(0x2C020000u); E(0x40800008u); E(Df(32, 2, 2, 0)); E(mts(2, 9)); E(Df(32, 2, 13, ctx::T0 + 4)); E(0x7C4FF120u); E(Df(32, 0, 13, ctx::T0)); E(w); note("jump looked up unless it is"); }
             else if (i.x == 528) { E(mfs(2, 9)); E(Df(32, 2, 2, 0)); E(mts(2, 9)); E(w); note("jump looked up"); }
             else if (i.x == 50) trap("rfi");
             else E(w);
