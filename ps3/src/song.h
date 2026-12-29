@@ -16,5 +16,5 @@ private:
 public:
     int off = 0;  // how far the start of the rounds is from what the file says it is (for the test: 0 for most)
 };
-void song_start(const char* path);  // on a thread of its own; without such a file it stays quiet
+void song_start(const char* path);  // on a thread of its own; instead of the one before; without such a file it stays quiet
 void song_stop();                   // fades out, and comes back when it is quiet

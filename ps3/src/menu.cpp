@@ -296,13 +296,25 @@ void cards(size_t n) {
 }
 bool online(const Version& v) { static const bool files = !access(PS3_USRDIR "/net/plugin.rel", F_OK); return files && v.here && !v.program.empty(); }  // it can play over the network
 bool forOnline(const Version& v) { static const bool files = !access(PS3_USRDIR "/net/plugin.rel", F_OK); return files && !v.program.empty(); }
+int s_song = -1;  // whose song plays
+std::string songOf(const Version& v) { return v.song.empty() ? std::string() : (v.program.empty() ? PS3_USRDIR "/disc/files" : PS3_USRDIR "/pack") + v.song; }
+int songs(const std::vector<Version>& all) { int n = 0; for (const Version& v : all) n += !v.song.empty() && !v.tune.empty(); return n; }
+void paintSongs(const std::vector<Version>& all) {  // in the corner: the one that plays, and those whose pack is not there yet in grey
+    float y = 24; if (songs(all) < 2) return;
+    for (size_t i = 0; i < all.size(); i++) {
+        const Version& v = all[i]; if (v.song.empty() || v.tune.empty()) continue;
+        const bool on = int(i) == s_song; const std::string says = v.here ? v.tune : v.tune + " (" + v.name + ")"; float size = 18; while (size > 12 && wide(says.c_str(), size) > 214) size -= 1;
+        round(990, y, 250, 30, 15, on ? 0x3FA0FFFFu : v.here ? 0xFFFFFFD0u : 0xB4BCC8A0u, on ? 0x1F6CFFFFu : v.here ? 0xE4EEFFD0u : 0xA2ABB9A0u); if (on) outline(990, y, 250, 30, 15, 0xFFFFFFFFu);
+        middle(1115, y + 5 + (18 - size) / 2, size, says, on ? 0xFFFFFFFFu : v.here ? 0x24407CFFu : 0x5A6577C0u, on ? 0xFFFFFFFFu : v.here ? 0x24407CFFu : 0x5A6577C0u); y += 35;
+    }
+}
 void paintChoice(const std::vector<Version>& all, float at, float now, float dark, const char* note) {
     int k = 0; while (k == s_newest.load() || k == s_playing.load() || k == s_before.load()) k++;
     s_to = reinterpret_cast<Corner*>(ram(CORNERS + uint32_t(k) * LIST_BYTES)); s_n = 0; s_now = &s_list[k]; s_now->batches = 0;
     constexpr uint32_t WHITE = 0xFFFFFFFFu, INK = 0x24407CFFu; static const uint32_t TOP[] = {0xD8453CFFu, 0x3F7FE0FFu, 0x35A877FFu, 0x8A55CCFFu}, LOW[] = {0x7A1420FFu, 0x17337EFFu, 0x0F5548FFu, 0x3E1F78FFu};
     box(0, 0, 1280, 360, 0xA9C6F0FFu, 0xF2F8FFFFu); box(0, 360, 1280, 360, 0xF2F8FFFFu, 0xA9C6F0FFu);
     for (int y = 0; y < 720; y += 8) box(0, float(y), 1280, 3, 0xFFFFFF50u);  // fine lines, as on a Wii
-    middle(640, 34, 42, "Which game would you like to play?", INK, INK);
+    middle(640, 34, 42, "Which game would you like to play?", INK, INK); paintSongs(all);
     const float n = float(all.size()), step = WIDE + BETWEEN, all_ = n * step - BETWEEN, from = all_ <= 1240 ? 640 - all_ / 2 : 640 - WIDE / 2 - at * step;
     for (size_t i = 0; i < all.size(); i++) {
         float near = 1 - fabsf(float(i) - at); if (near < 0) near = 0;
@@ -323,7 +335,7 @@ void paintChoice(const std::vector<Version>& all, float at, float now, float dar
         middle(mid, 626, 21, all[i].here ? all[i].about : "Not installed", faint(INK, .5f + .3f * near), faint(INK, .5f + .3f * near));
     }
     if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 300, w, 46, 23, 0x10203CE8u, 0x10203CE8u); middle(640, 308, 24, note, WHITE, WHITE); }
-    middle(640, 674, 22, online(all[size_t(at + .5f)]) ? "Left / Right: choose    Cross: play    Triangle: online account" : all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", INK, INK);
+    std::string help = "Left / Right: choose    Cross: play"; if (online(all[size_t(at + .5f)])) help += "    Triangle: online account"; if (songs(all) > 1) help += "    R1: music"; middle(640, 674, 22, help, INK, INK);
     if (dark > 0) box(0, 0, 1280, 720, uint32_t(255 * (dark > 1 ? 1 : dark)));
     s_newest.store(k, std::memory_order_release);
 }
@@ -349,12 +361,15 @@ bool menu_front() {
     gx_overlay_end(); return true;
 }
 #define CHOSEN_AT PS3_USRDIR "/data/version.txt"
+#define SONG_AT PS3_USRDIR "/data/song.txt"
 void menu_choose(const std::vector<Version>& all) {
     if (all.size() < 2) return;
     int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
     if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
     if (test < 0) {
-        pictures(); cards(all.size()); s_choosing = true; for (const Version& v : all) if (v.here && !v.song.empty()) { song_start((PS3_USRDIR "/pack" + v.song).c_str()); break; }
+        pictures(); cards(all.size()); s_choosing = true; s_song = -1; if (FILE* f = fopen(SONG_AT, "r")) { if (fscanf(f, "%d", &s_song) != 1 || s_song < 0 || s_song >= int(all.size()) || !all[size_t(s_song)].here || all[size_t(s_song)].song.empty()) s_song = -1; fclose(f); }
+        for (size_t i = all.size(); i-- && s_song < 0;) if (all[i].here && !all[i].song.empty()) s_song = int(i);  // nothing chosen yet: a pack's before the disc's
+        if (s_song >= 0) song_start(songOf(all[size_t(s_song)]).c_str());
         float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
         for (;;) {
             const float t = float(ticks() - from) / float(TICKS); paintChoice(all, at, t, dark, note); s_front.store(1, std::memory_order_release);
@@ -362,6 +377,11 @@ void menu_choose(const std::vector<Version>& all) {
             if (go) { if ((dark += .05f) >= 1.15f) break; continue; }
             if (dark > 0) dark -= .06f;
             if (hit & (M_LEFT | M_RIGHT)) { now = (now + (hit & M_RIGHT ? 1 : int(all.size()) - 1)) % int(all.size()); note = ""; }
+            if ((hit & M_NEXT) && songs(all) > 1) {
+                int k = s_song; const int n = int(all.size()); do k = (k + 1) % n; while (k != s_song && (!all[size_t(k)].here || all[size_t(k)].song.empty()));
+                if (k != s_song) { s_song = k; song_start(songOf(all[size_t(k)]).c_str()); if (FILE* f = fopen(SONG_AT, "w")) { fprintf(f, "%d\n", k); fclose(f); } note = ""; }
+                else for (const Version& v : all) if (!v.here && !v.tune.empty()) { static std::string say; say = v.tune + " comes with " + v.name + "."; note = say.c_str(); }
+            }
             if ((hit & M_MORE) && online(all[size_t(now)])) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); go = true; }  // its own program asks (ps3_main.cpp)
             if (hit & M_OK) { if (all[size_t(now)].here) go = true; else if (all[size_t(now)].get) { if (FILE* f = fopen(PS3_USRDIR "/data/fetch.txt", "w")) { fprintf(f, "%d\n", now); fclose(f); } go = true; } else { static std::string say; say = all[size_t(now)].name + " is not installed. Put its files on a USB drive, plug it in and start again."; note = say.c_str(); } }
             at += (float(now) - at) * .25f;

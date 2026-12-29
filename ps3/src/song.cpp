@@ -52,23 +52,30 @@ int Song::next(int16_t* out) {
 #include <unistd.h>
 uint32_t sound_waiting();
 namespace {
-std::atomic<bool> s_stop{false}; pthread_t s_thread; bool s_runs; std::string s_path;
-void* play(void*) {
-    Song song; if (!song.open(s_path.c_str())) { ps3_log("[song] none\n"); return nullptr; }
+std::atomic<bool> s_stop{false}, s_other{false}; pthread_t s_thread; pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER; bool s_runs; std::string s_path;
+void one(const std::string& path) {
+    Song song; if (!song.open(path.c_str())) { ps3_log("[song] none\n"); return; }
     std::vector<int16_t> all(Song::PIECE * 2); sound_start(song.rate); float gain = 0; constexpr int STEP = 160;
     for (int n; (n = song.next(all.data())) > 0;) for (int i = 0; i < n; i += STEP) {
         while (sound_waiting() > 4000) usleep(4000);
         const int m = std::min(STEP, n - i); int16_t* p = all.data() + i * 2;
         for (int k = 0; k < m * 2; k++) p[k] = int16_t(float(p[k]) * gain);
         sound_push(reinterpret_cast<const uint8_t*>(p), uint32_t(m) * 4);
-        if (s_stop) { if ((gain -= .012f) <= 0) return nullptr; } else gain = std::min(.6f, gain + .004f);
+        if (s_stop || s_other) { if ((gain -= .012f) <= 0) return; } else gain = std::min(.6f, gain + .004f);
+    }
+}
+void quiet() { for (int i = 0; i < 80 && sound_waiting() > 1; i++) usleep(5000); }
+void* play(void*) {
+    while (!s_stop) {
+        s_other = false; pthread_mutex_lock(&s_lock); const std::string path = s_path; pthread_mutex_unlock(&s_lock);
+        one(path); quiet(); while (!s_stop && !s_other) usleep(10000);  // the next one, at its own rate
     }
     return nullptr;
 }
 }
 void song_start(const char* path) {
-    if (s_runs || !*path) return;
-    s_path = path; s_stop = false; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 64 << 10); s_runs = !pthread_create(&s_thread, &a, play, nullptr);
+    pthread_mutex_lock(&s_lock); s_path = path; pthread_mutex_unlock(&s_lock); if (s_runs) { s_other = true; return; }
+    s_stop = false; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 64 << 10); s_runs = !pthread_create(&s_thread, &a, play, nullptr);
 }
-void song_stop() { if (!s_runs) return; s_stop = true; pthread_join(s_thread, nullptr); s_runs = false; for (int i = 0; i < 50 && sound_waiting() > 1; i++) usleep(5000); }
+void song_stop() { if (!s_runs) return; s_stop = true; pthread_join(s_thread, nullptr); s_runs = false; }
 #endif

@@ -436,7 +436,7 @@ Fetched fetch(const Version& v, const std::vector<Piece>& all) {
 }
 std::vector<Version> listed() {
     std::vector<Version> out; char line[512]; FILE* f = fopen(PS3_USRDIR "/versions.txt", "r"); if (!f) return out;
-    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() >= 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; if (w.size() > 5) v.song = w[5]; if (w.size() > 6) v.url = w[6]; v.here = w[0].empty(); out.push_back(v); } }
+    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() >= 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; if (w.size() > 5) v.song = w[5]; if (w.size() > 6) v.url = w[6]; if (w.size() > 7) v.tune = w[7]; v.here = w[0].empty(); out.push_back(v); } }
     fclose(f); return out;
 }
 }
