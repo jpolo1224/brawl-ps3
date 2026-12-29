@@ -1,7 +1,105 @@
-# btest
+<h1 align="center">Super Smash Bros. Brawl for PlayStation 3</h1>
 
-An experiment: running another console's program on the PS3 by translating its code ahead of time. It is not usable yet.
+> **This is a public beta, and it needs community testing.** If you have a PS3 that runs homebrew, please try it and [tell me how it went](https://github.com/jpolo1224/brawl-ps3/issues), good or bad.
 
-No game or part of one is in this repository. The translated code is made on your own computer from your own disc.
+Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**. It isn't an emulator: the Wii and the PS3 both have PowerPC processors, so the game's own code runs directly on the console.
+
+> **US version only, in English only.** You need the US disc of Brawl (RSBE01), **revision 2**. This goes for both Regular Brawl and Project +. Other regions and revisions will not work. Dolphin shows both in the game's properties.
+
+## What's in the beta
+
+- **Two games in one package.** Pick Regular Brawl or Project + when you start.
+- **Online play in Project +,** through [Brawl Online](https://brawlonline.net). You play against people on PS3 and PC.
+- **Your account on the PS3.** Create one or sign in on the console, no computer needed.
+- **Local multiplayer** in both games, with up to four controllers.
+- **720p widescreen,** with a 60 FPS target.
+- **A settings menu.** Press Select + Start to change the volume, buttons and vibration.
+- **Music in the start menu.** Press R1 to switch between Trophy Gallery and Rest Area (Rest Area comes with Project +).
+
+Regular Brawl is offline only.
+
+## What you need
+
+- A PlayStation 3 that can run homebrew, or [ARMSX3](https://github.com/ARMSX2/ARMSX3) on Android.
+- Your own copy of Super Smash Bros. Brawl, **US version, revision 2**. The game is not included.
+- [Dolphin](https://dolphin-emu.org) on a computer, to extract the disc.
+- A USB drive formatted as FAT32, 8 GB or bigger. To copy the game and Project + in one go, 16 GB.
+- About 7 GB of free space on the console, or about 9 GB with Project +.
+- For Project +: an internet connection on the console, or your own download of **Project + v3.2.1, Wii Lite**, from the [Project + site](https://projectplusgame.com).
+
+## Set up the game
+
+1. Install `brawl-ps3.pkg` like any other package.
+2. In Dolphin, right-click the game and choose **Properties**. In the **Filesystem** tab, right-click the disc and extract all of it.
+3. Copy the extracted folder to the USB drive. It has the folders `sys` and `files` in it, and its name doesn't matter.
+4. Plug the drive in and start the game. It copies everything to the console, so you only need the drive once.
+
+**Why not the ISO itself?** Wii discs are encrypted, and the port doesn't include Nintendo's keys. Dolphin extracts the disc for you, and you only have to do it once.
+
+## Add Project +
+
+Set up the game first. Project + uses the same disc files.
+
+**Download it on the PS3.** Choose **Project +** in the start menu. The console downloads the official v3.2.1 Wii Lite release, about 1.5 GB, straight from the Project + team's own page. You can stop and go on later.
+
+**Or copy it from USB.**
+
+1. Unzip your Project + v3.2.1 Wii Lite download.
+2. Copy the folder named `Project+` to the USB drive. Leave everything inside it as it is.
+3. Plug the drive in and start the game. It asks whether to copy Project +. Choose **Yes**.
+4. Choose **Project +** in the start menu.
+
+## Play online
+
+Start Project + and create an account or sign in when it asks. If you skip it, it asks again when you choose Online.
+
+**With friends**, go to **Online**, then **With Friends**:
+
+- **Room, for 2 to 4 players:** one player chooses **Create Room** and gives the others its 4-letter code. They choose **Join Room** and enter it.
+- **Direct, for 1 on 1:** each player enters the other's own player code.
+
+**With anyone:** choose **Unranked** or **Ranked** to be matched with another player.
+
+Use a wired connection if you can.
+
+**On ARMSX3,** the internet connection is off by default. Before you start the game, hold your finger on it in your library, then go to **Settings**, **RPCN**, and turn on **Internet Connection**. In XMB mode: press Triangle on the game, then **Settings**, **Network Settings**, **Internet Connection**. You only do this once, and you don't need an RPCN account.
+
+## Controls
+
+| Button | What it does |
+| --- | --- |
+| Left stick | Move |
+| Right stick | Smash attacks |
+| Cross | Attack, OK |
+| Circle | Special move, back |
+| Square or Triangle | Jump |
+| L1 or R1 | Grab |
+| L2 or R2 | Shield |
+| D-pad | Taunts |
+| Start | Pause |
+| Select + Start | Settings |
+
+## How you can help
+
+Play a few matches, then [open an issue](https://github.com/jpolo1224/brawl-ps3/issues) with:
+
+- **Your console:** model, and whether it runs CFW or HEN.
+- **What you saw:** which game, which characters and stage, and whether it was smooth. Crashes, freezes, wrong colors and sound problems are all worth reporting.
+- **Online:** whether you got a match, and who you played (PS3 or PC).
+- **The log file:** `dev_hdd0/game/BTSTPS301/USRDIR/log.txt`. Copy it before you start the game again, because every start writes a new one.
+
+"It worked fine" is useful too!
+
+## About the code
+
+No game file is in this repository. The game's code is translated on your own computer from your own disc.
 
 `ps3/gx` is the renderer of [mkwps3](https://github.com/rooklz/mkwps3) by rooklz, with changes. Licence: GPL-3.0 or later (LICENSE), other notices are next to the files they are about.
+
+`online` is the part that plays over the network: [Brawl Online](https://github.com/sarahkittyy/brawlonline.net) by sarahkittyy (GPL-2.0 or later), with parts of Dolphin. `online/fetch.sh` gets its source at the commit the port uses, and `online/patch.py` makes the changes a PS3 needs. The plug-in for Project + is Brawl Online's fork of brawlback-asm by the Brawlback Team (MIT).
+
+## Thank you
+
+To sarahkittyy for [Brawl Online](https://brawlonline.net) and for letting this port use it, to the Project + team, to rooklz for the renderer of [mkwps3](https://github.com/rooklz/mkwps3), to the Dolphin team, and to the PS3 homebrew community behind PSL1GHT. None of this would exist without them.
+
+This is a free fan project, not affiliated with or endorsed by Nintendo or Sony.

@@ -1,0 +1,17 @@
+name: online
+# The part that plays over the network, with its sources from their own repositories.
+on:
+  push:
+    paths: ['online/**', '.github/workflows/online.yml']
+  workflow_dispatch:
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    container: hldtux/ps3dev:latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          cd online; bash fetch.sh; bash build.sh; cat out/errors.txt; tar czf objs.tgz -C out o; ! grep -q ^FAIL out/result
+      - uses: actions/upload-artifact@v4
+        with: {name: objs-online, path: online/objs.tgz, retention-days: 5}
