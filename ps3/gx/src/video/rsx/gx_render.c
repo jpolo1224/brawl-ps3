@@ -3079,6 +3079,7 @@ static void light_report_edge(void)
         g_light_report = 0;
         rsx_wait_idle();
         LOG_INFO(LOG_CORE, "LIGHT end, %u materials", s_lr_n);
+        rsx_video_screenshot("/dev_hdd0/game/BTSTPS301/USRDIR/debug/screen.ppm", 1, 99);    /* the finished picture, text and all */
         for (i = 0; i < g_efb_copy_top && n < 24; i++) {
             const EfbCopyTarget *t = efb_copy_entry(i);
             if (!t || !t->valid || t->width < 32 || s_efb_surf[i].serial <= s_lr_serial) continue;
@@ -3102,10 +3103,10 @@ static void light_report(const GXState *g)
     if (s_lr_n >= sizeof s_lr_seen / sizeof s_lr_seen[0]) return;
     if (!bp->genmode.num_indstages && s_lr_n >= 100u) return;
     s_lr_seen[s_lr_n++] = h;
-    LOG_INFO(LOG_CORE, "LMAT %u ortho=%u vcd=%08x/%08x mtx=%08x/%08x nchan=%u c0=%08x a0=%08x c1=%08x a1=%08x amb=%08x,%08x mat=%08x,%08x blend=%06x alpha=%06x",
+    LOG_INFO(LOG_CORE, "LMAT %u ortho=%u vcd=%08x/%08x mtx=%08x/%08x nchan=%u c0=%08x a0=%08x c1=%08x a1=%08x amb=%08x,%08x mat=%08x,%08x blend=%06x alpha=%06x z=%06x pe=%06x",
              s_lr_n, g->xf.projection_orthographic, g->parser.cp.vcd_lo, g->parser.cp.vcd_hi, x[0x1018], x[0x1019],
              g->xf.num_colorchans, x[0x100E], x[0x1010], x[0x100F], x[0x1011],
-             x[0x100A], x[0x100B], x[0x100C], x[0x100D], bp->raw[0x41], bp->raw[0xF3]);
+             x[0x100A], x[0x100B], x[0x100C], x[0x100D], bp->raw[0x41], bp->raw[0xF3], bp->raw[0x40], bp->raw[BP_ZCOMPARE]);
     for (i = 0; i < g->xf.num_colorchans && i < 2u; i++) {
         const u32 c = x[0x100E + i], a = x[0x1010 + i];
         if (c & 2u) lm |= ((c >> 2) & 15u) | (((c >> 11) & 15u) << 4);
@@ -3514,7 +3515,13 @@ static void apply_pipeline_state(gcmContextData *c, const BPState *bp)
 
 after_blend:
     /* --- alpha test ------------------------------------------------ */
-    if (alpha_test_to_gcm(&bp->alpha_test, &afunc, &aref)) {
+    /* With the depth compared before the texture (PE_CONTROL bit 6) the Wii has
+     * written it by the time the alpha test throws the pixel away. A shape that
+     * is only there for its depth, as the one that empties it between a scene
+     * and what goes over it, is therefore drawn without the test. */
+    if (!((bp->raw[BP_ZCOMPARE] >> 6 & 1u) && bp->zmode.enable && bp->zmode.update_enable &&
+          !bp->blend.color_update && !(bp->blend.alpha_update && has_dst_alpha)) &&
+        alpha_test_to_gcm(&bp->alpha_test, &afunc, &aref)) {
         rsxSetAlphaFunc(c, afunc, aref);
         if (g_gx_state_mask & 2) rsxSetAlphaTestEnable(c, GCM_TRUE);
     } else {
