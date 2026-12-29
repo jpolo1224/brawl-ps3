@@ -85,7 +85,7 @@ constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u
 // plug-in for it), made like the waits: the head of the main loop, two places where it settles how many frames to run, where its
 // frame counter is kept, its end; where the controllers have been read and where that thread goes round; where a match and its
 // stage begin. And the function that waits for the next picture
-constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u}, NEXT_PICTURE = 0x801E892Cu;
+constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u, 0x8006AB48u, 0x806BF3A4u}, NEXT_PICTURE = 0x801E892Cu;
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
 // The game's own way of playing over the network is never begun with the plug-in, but its screens still go through the objects

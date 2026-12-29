@@ -287,7 +287,7 @@ bool import_files() {
         const char* const why = part ? "Some of the game's files on the USB drive are missing or not complete.\n\nExtract the disc again with Dolphin and copy the whole folder.\n\nLook again?"
             : k == GOOD ? "Try to copy the game again?"
             : there && k == NONE ? "Some of the game's files on the console are missing or damaged.\n\nExtract your own disc again with Dolphin on a computer, copy the whole folder to a USB drive and plug it in.\n\nLook again?"
-            : k == OTHER ? "This is another version of the game. It needs the US version.\n\nLook again?"
+            : k == OTHER ? "This is another version of the game. It needs the US version, revision 2.\n\nDolphin shows both in the game's properties: North America, Revision 2.\n\nLook again?"
             : image ? "This disc image has to be extracted first.\n\nIn Dolphin on a computer: right-click the game, Properties, Filesystem, then right-click the disc and extract all of it. Copy that folder to the USB drive.\n\nLook again?"
             : all.empty() ? "No USB drive was found.\n\nThe PS3 only reads drives formatted as FAT32. Copy the folder with your own disc (US version, extracted with Dolphin) to one and plug it in.\n\nLook again?"
             : "The game's files were not found.\n\nExtract your own disc (US version) with Dolphin on a computer, copy that folder to a USB drive and plug it in.\n\nLook again?";
@@ -381,7 +381,7 @@ bool take(const Version& v, const std::vector<Piece>& all, const std::string& fr
 }
 std::vector<Version> import_versions() {
     std::vector<Version> out; char line[512]; FILE* f = fopen(PS3_USRDIR "/versions.txt", "r"); if (!f) return out;
-    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() == 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; v.here = w[0].empty(); out.push_back(v); } }
+    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() >= 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; v.here = w[0].empty(); out.push_back(v); } }
     fclose(f);
     for (Version& v : out) if (!v.here && sizeOf(PS3_USRDIR "/" + v.program) > 0) {
         if (sizeOf(checked(v)) >= 0) { v.here = true; continue; }

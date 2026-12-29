@@ -46,12 +46,24 @@ bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; at(c.gpr[23] + 0xFC) = a
 template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) ask(state(c)); return goes_on(c); }
 bool frame_end(CpuContext& c) {
     if (!s_on) return goes_on(c);
-    online_frame_end(state(c)); if (menu_account_wanted()) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); ps3_again(); }  // ps3_main.cpp reads it
+    online_frame_end(state(c)); { static bool was; if (online_drives() != was) ps3_presence(was = !was); }
+    if (menu_account_wanted()) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); ps3_again(); }  // ps3_main.cpp reads it
     return goes_on(c);
 }
 #define STOP(n, name, does) NativeFunction s_stop##n(game::STOPS[n], does, name)
 STOP(0, "MainLoop", top); STOP(1, "MainLoopElapsed", elapsed); STOP(2, "MainLoopSteps", steps); STOP(3, "MainLoopFrameEnd", frame_end); STOP(4, "MainLoopEnd", tell<online_loop_end>);
 STOP(5, "PadsRead", tell<online_pads_read>); STOP(6, "PadsDone", tell<online_pads_done>); STOP(7, "MatchMade", tell<online_match_made>); STOP(8, "StageFile", tell<online_stage_file>);
+// A line of text is drawn before its font has come from the disc (the stage select's, straight from the character select). A Wii
+// reads nothing much at address 16 then and draws nothing; here that is no memory at all. It is drawn once the font is there
+bool line(CpuContext& c) {
+    const uint32_t font = inRam(c.gpr[3], 0x4C) ? at(c.gpr[3] + 0x48) : 0;
+    if (!inRam(font, 0x18) || !at(font + 0x14)) { static unsigned said; if (said++ < 5) ps3_log("[net] a line of text has no font yet (%08x)\n", unsigned(font)); return false; }
+    return goes_on(c);
+}
+STOP(9, "TextLine", line);
+// "Has it loaded?", asked of nothing at all when a screen had no memory for its files: no, as a Wii would read it
+bool loaded(CpuContext& c) { if (!inRam(c.gpr[3], 0x20)) { c.gpr[3] = 0; return false; } return goes_on(c); }
+STOP(10, "HasLoaded", loaded);
 }
 bool online_on() { return s_on; }
 const uint32_t ONLINE_TICKS = uint32_t(TICKS);

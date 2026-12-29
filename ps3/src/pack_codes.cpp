@@ -217,6 +217,9 @@ bool netLists() {
     ps3_log("[codes] made for the network: %u and %u bytes, a menu of %u\n", unsigned(list[0].size()), unsigned(list[1].size()), unsigned(menu[0].size()));
     // The game itself reads these two from the card later on, and cannot go on without them
     if (!pack_card_put("/rsbe01.gct", "/NETBOOST.GCT", list[1]) || !pack_card_put("/menu3/data.cmnu", "/dnet.cmnu", menu[0])) ps3_quit("no room on the disk for the pack's files for the network");
+    // and the list of stages for the network, which is the pack's own first one under another name
+    std::vector<uint8_t> stages(4096); FILE* f = pack_card_file("/stage/switch/switch00.rss"); stages.resize(f ? fread(stages.data(), 1, stages.size(), f) : 0); if (f) fclose(f);
+    if (stages.empty() || !pack_card_put("/stage/switch/switch00.rss", "/SwitchFF.rss", stages)) ps3_quit("the pack's list of stages is not there");
     return true;
 }
 bool load(const char* name, uint32_t to, uint32_t room) {
