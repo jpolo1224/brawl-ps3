@@ -103,10 +103,10 @@ constexpr u32 PROGRAM[] = {0x9421FF00, 0x90010090, 0x7C0802A6, 0x90010104, 0x7C0
     0x7DE803A6, 0x4E800021, 0x4800003D, 0x4BFFFFE0, 0x8001009C, 0x7C0103A6, 0x80010098, 0x7C0903A6, 0x80010094, 0x7C0FF120, 0x80010104, 0x7C0803A6, 0x80010090, 0xB8610010, 0x38210100, 0x4E800020,
     0x4E800020, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0000, 0x4182FF68, 0x4E800020, 0x3D808049, 0x818C7ED0, 0x2C0C0001, 0x4182FF54, 0x4E800020};
 // pokes: "address:value[:only if it holds this],...": what a pack's gc.txt has changed besides
-bool Lift::pokes(const char* text) {
+bool Lift::pokes(const char* text) {  // (the modules are in their homes by now)
     unsigned a, v, was; int n;
     for (const char* p = text; *p; p += n + (p[n] == ',')) {
-        n = 0; const int k = sscanf(p, "%x:%x%n", &a, &v, &n); if (k != 2 || a < game::MEM1 || a >= game::HOMES || (a & 3)) return false;
+        n = 0; const int k = sscanf(p, "%x:%x%n", &a, &v, &n); if (k != 2 || a < game::MEM1 || a - game::MEM1 + 4 > mem.size() || (a & 3)) return false;
         u32 now = game::be32(&mem[a - game::MEM1]); int m = 0; if (p[n] == ':') { if (sscanf(p + n, ":%x%n", &was, &m) != 1) return false; n += m; if (now != was) { printf("%08X holds %08X, not %08X: left as it is\n", a, now, was); continue; } }
         game::put32(&mem[a - game::MEM1], v);
     }

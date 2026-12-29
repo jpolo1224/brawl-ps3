@@ -101,7 +101,7 @@ GAME_FUNCTION(0x803EBE8C, CardClose) {
 GAME_FUNCTION(0x803EBEE4, CardRead) {
     const uint32_t to = c.gpr[3], size = c.gpr[4], count = c.gpr[5]; Open* o = open_(c.gpr[6]); const uint64_t n = uint64_t(size) * count; c.gpr[3] = 0;
     if (!o || !n || n > 0x4000000u || !inRam(to, uint32_t(n))) { if (n) { s_error = 9; ps3_log("[card] a read that cannot be: %08x, %u times %u\n", unsigned(to), unsigned(size), unsigned(count)); } return false; }
-    const uint64_t t = ticks(); const size_t got = fread(ram(to), 1, size_t(n), o->f); dirty_mark(to, uint32_t(got)); pack_was_read(to, uint32_t(got));
+    const uint64_t t = ticks(); const size_t got = fread(ram(to), 1, size_t(n), o->f); dirty_mark(to, uint32_t(got)); pack_was_read(to, uint32_t(got)); pad_file_came(to, uint32_t(got));
     const uint64_t took = ticks() - t; s_time += took; s_bytes += got; if (++s_reads % 500 == 0) ps3_log("[card] %u reads, %llu KB, %.2f ms each\n", s_reads, (unsigned long long)(s_bytes >> 10), double(s_time) / s_reads / 79800.0);
     c.gpr[3] = uint32_t(got / size); return false;
 }

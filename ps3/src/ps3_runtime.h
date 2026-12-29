@@ -52,6 +52,7 @@ bool pack_caller(uint32_t place, uint32_t* address) __attribute__((weak));  // t
 const uint32_t* ps3_tables_rest();             // what the converter says of a pack's lists (pack_codes.cpp)
 void pack_net_start() __attribute__((weak));   // and right before that
 void pack_start() __attribute__((weak));       // only in a program that is made for a pack: before the game is entered
+void pad_file_came(uint32_t to, uint32_t n);    // the same, for the menu that shows the controller (pad_art.cpp)
 void pack_was_read(uint32_t to, uint32_t n);   // a file has just been read there
 void ps3_drain_fifo();
 const char* ps3_seconds();

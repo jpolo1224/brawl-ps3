@@ -2097,7 +2097,7 @@ static void texcache_bind(gcmContextData *c, unsigned unit, const BPTexture *t,
     HdView hv;
     const int hd = e->hd >= 0 && hd_view(e->hd, e->width, e->height, &hv);
     if (hd) {
-        gt.format = (hv.dxt5 ? 0x88 : 0x86) | (hv.linear ? GCM_TEXTURE_FORMAT_LIN : 0);   /* DXT5, DXT1 */
+        gt.format = (hv.argb ? 0x85 : hv.dxt5 ? 0x88 : 0x86) | (hv.linear ? GCM_TEXTURE_FORMAT_LIN : 0);   /* A8R8G8B8, DXT5, DXT1 */
         gt.mipmap = hv.levels;
         gt.remap =
             (GCM_TEXTURE_REMAP_TYPE_REMAP << GCM_TEXTURE_REMAP_TYPE_B_SHIFT) |

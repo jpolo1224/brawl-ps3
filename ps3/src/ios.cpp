@@ -67,6 +67,7 @@ const char* discRead(uint32_t to, uint32_t n, uint32_t from) {
         }
         to += here; n -= here; from += here / 4; if (here & 3) break;
     }
+    if (!wrong) pad_file_came(begin, all);
     dirty_mark(begin, all);
     return wrong;
 }

@@ -12,6 +12,8 @@ tar xzf "$I/toolkit/toolkit.tgz" -C "$O/toolkit"; cp "$I"/toolkit/more/*.o "$L/"
   MORE="-L$ONLINE/../lib -lcurl -lmbedtls -lmbedx509 -lmbedcrypto"; }
 for f in "$O"/o/*.o; do "$B-objcopy" -O binary -j .hle_list "$f" "$O/one.bin" 2>/dev/null && [ -s "$O/one.bin" ] && cat "$O/one.bin"; rm -f "$O/one.bin"; done > "$O/hle.bin"
 echo "$(($(stat -f %z "$O/hle.bin") / 4)) functions of ours"
+# The menu for the controls stays with the first controller, the only one there is
+export LIFT_POKES="${LIFT_POKES:+$LIFT_POKES,}81832AB8:2C1A0000:2C1A0003"
 bash "$R/tools/game_object.sh" "$DISC" "$O/hle.bin" | grep -E "tables|traps|places"
 LIBS="$MORE -lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmodule -lsysutil -lz -llv2 -lsysbase -lsysfs -lgcc"
 # The C++ library sets up its streams first of all, before the toolkit has set up memory and system calls: let it wait
@@ -20,7 +22,7 @@ LIBS="$MORE -lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -l
 ( cd "$O" && "$B-ar" x "$L/librt.a" globfile.o && "$B-objcopy" --rename-section .ctors.65430=.ctors.65000 globfile.o && mv globfile.o o/ )
 # The game's code comes first: it then lies at the same address in every build, and an emulator keeps what it compiled of it.
 # There is room before it for the jumps the linker adds when the program gets long: they go to the front of all
-sed 's/\*(\.text \.stub \.text\.\* \.gnu\.linkonce\.t\.\*)/KEEP (*(.text.lead)) . = 0x380; KEEP (*(.text.game)) &/' "$L/lv2.ld" > "$O/game.ld"; grep -q 'KEEP (\*(.text.game))' "$O/game.ld"
+sed 's/\*(\.text \.stub \.text\.\* \.gnu\.linkonce\.t\.\*)/KEEP (*(.text.lead)) . = 0x480; KEEP (*(.text.game)) &/' "$L/lv2.ld" > "$O/game.ld"; grep -q 'KEEP (\*(.text.game))' "$O/game.ld"
 # Behind it our own functions that run in every picture, the most used first (tools/own_hot.txt, from counted matches): together
 # they take fewer lines and pages of a PS3's caches
 python3 -I - "$R/tools/own_hot.txt" "$O/game.ld" <<'P'
@@ -70,7 +72,7 @@ problems | tee "$O/left.txt" | head -20
 [ -s "$O/left.txt" ] && exit 1
 tail -3 "$O/link.log"
 "$B-size" "$R/out/game.elf"
-grep -qE "0x0*10600 +ps3_game_code" "$O/game.map" || { echo "the game's code lies elsewhere than CODE_AT in tools/lift/lift.h says"; exit 1; }
+grep -qE "0x0*10700 +ps3_game_code" "$O/game.map" || { echo "the game's code lies elsewhere than CODE_AT in tools/lift/lift.h says"; exit 1; }
 python3 -I "$R/tools/ctors.py" "$R/out/game.elf"
 # The game's code knows our pieces by their number: the tables have to be as long as the lists it was made with
 G=$O/../from/ps3/src/game_image.h; [ -z "$TREE" ] || G=$R/ps3/src/game_image.h

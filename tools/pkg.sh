@@ -28,6 +28,7 @@ part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
   part "The renderer's notices" "$R/ps3/gx/THIRD-PARTY-NOTICES.md"
   part "PS3 compatibility code" "$R/ps3/compat/LICENSE"
   part "Roboto, the letters of the settings (Apache License 2.0)" "$R/ps3/licenses/Roboto.txt"
+  part "The controller in the menus" "$R/ps3/licenses/controller.txt"
   part "PSL1GHT and its RSX library" "$R/ps3/gx/src/librsx/LICENSE"
   [ ! -f "$R/out/net/ship/licences.txt" ] || cat "$R/out/net/ship/licences.txt"; } > "$D/USRDIR/licenses.txt"
 # nothing from the disc may ever ship as a file
