@@ -1,5 +1,9 @@
 <h1 align="center">Super Smash Bros. Brawl for PlayStation 3</h1>
 
+<p align="center">
+  <a href="https://discord.gg/RJD3N5F3x9"><b>Join our Discord</b></a> for help, news and feedback
+</p>
+
 > **This is a public beta, and it needs community testing.** If you have a PS3 that runs homebrew, please try it and [tell me how it went](https://github.com/jpolo1224/brawl-ps3/issues), good or bad.
 
 Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**. It isn't an emulator: the Wii and the PS3 both have PowerPC processors, so the game's own code runs directly on the console.
