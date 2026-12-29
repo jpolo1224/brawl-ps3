@@ -12,7 +12,7 @@ void ps3_report_counts(double pictures);
 void ps3_log(const char* format, ...) __attribute__((format(printf, 1, 2)));
 extern char ps3_program[256];
 [[noreturn]] void ps3_again();                 // the program from its beginning
-void ps3_presence(bool online);  // ps3_main.cpp
+void ps3_presence(const char* text, int players, int most);  // ps3_main.cpp; what friends see: nothing, or where the player is and with how many
 [[noreturn]] void ps3_quit(const char* why);   // back to the console's own menu
 [[noreturn]] void ps3_fatal(const char* format, ...) __attribute__((format(printf, 1, 2)));
 

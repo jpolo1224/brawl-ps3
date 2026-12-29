@@ -3,6 +3,7 @@
 #include "import.h"
 #include "online.h"
 #include "ps3_runtime.h"
+#include "unzip.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -77,6 +78,7 @@ bool ask(const char* text, bool question) {
     s_answer = 0;
     show();
     if (!window(msgType(MSG_DIALOG_NORMAL | (question ? MSG_DIALOG_BTN_TYPE_YESNO : MSG_DIALOG_BTN_TYPE_OK)), text, answered)) return false;
+    static const bool test = !access(PS3_USRDIR "/debug/yes.txt", F_OK); if (test) { for (int i = 0; i < 90 && !s_answer; i++) show(); if (!s_answer) { msgDialogAbort(); s_answer = 1; } ps3_log("[import] yes to: %.60s\n", text); }  // for tests nobody watches
     while (!s_answer) show();
     settle();
     return s_answer == 1;
@@ -340,6 +342,7 @@ std::vector<Piece> pieces(const std::string& list) {
     fclose(f); return out;
 }
 std::string checked(const Version& v) { return PACKS "/" + v.list + ".checked"; }
+std::string begun(const Version& v) { return PACKS "/" + v.list + ".part"; }  // how far a download has come
 // The folder on a drive that holds the first file of the list
 bool find(const std::string& dir, int depth, int& left, const std::string& first, std::string* found) {
     if (sizeOf(dir + first) >= 0) { *found = dir; return true; }
@@ -375,18 +378,89 @@ bool take(const Version& v, const std::vector<Piece>& all, const std::string& fr
     ps3_log("[import] the pack: %s %s\n", ok && bad.empty() ? "whole" : ok ? "not the one this is made for:" : "could not be copied", bad.c_str());
     if (!ok) ask(FAILED, false);
     else if (!bad.empty() && !from.empty()) ask(("This is another version of " + v.name + ", or a file is damaged:\n\n" + bad.substr(0, 80) + "\n\nThis program needs: " + v.about).c_str(), false);
-    ok = ok && bad.empty(); if (ok) if (FILE* f = fopen(checked(v).c_str(), "w")) fclose(f);
+    ok = ok && bad.empty(); if (ok) { if (FILE* f = fopen(checked(v).c_str(), "w")) fclose(f); unlink(begun(v).c_str()); }
     return ok;
 }
+// From the internet: the pack's own zip, taken apart as it comes in. What is cut off goes on after the last whole file.
+struct Coming : Unzip {
+    std::map<std::string, uint64_t> list; std::string part, now; std::vector<uint8_t> file; uint64_t noted;
+    volatile uint64_t all = 0, come; volatile bool stop = false, over = false; bool started = false; int error = 0; std::string url;
+    explicit Coming(uint64_t from) : Unzip(from), noted(from), come(from) {}
+    bool wanted(const std::string& p, uint32_t size) override { const auto i = list.find(p); if (i == list.end() || i->second != size) return false; now = p; file.clear(); file.reserve(size); return true; }
+    bool data(const uint8_t* p, size_t n) override { file.insert(file.end(), p, p + n); return true; }
+    bool whole() override {
+        folders(PACKS, now); FILE* f = fopen((PACKS + now).c_str(), "wb"); if (!f) return false; setvbuf(f, nullptr, _IONBF, 0);
+        const bool ok = file.empty() || fwrite(file.data(), 1, file.size(), f) == file.size(); return !fclose(f) && ok;
+    }
+    void note() { if (safe != noted) if (FILE* f = fopen(part.c_str(), "w")) { fprintf(f, "%llu\n", (unsigned long long)safe); fclose(f); noted = safe; } }
+    static bool got(void* with, const uint8_t* p, uint32_t n, uint64_t all) {
+        Coming& c = *static_cast<Coming*>(with); if (all) c.all = all;
+        if (c.stop || !c.feed(p, n) || c.done) return false;
+        c.come = c.at; if (c.safe > c.noted + (4u << 20)) c.note();
+        return true;
+    }
+};
+// A few tries without asking, as long as something comes: a zip begun again starts at the last whole file
+Coming* attempt(Coming* c) {
+    c->error = online_fetch(c->url.c_str(), PS3_USRDIR "/net/Sys/ca.pem", c->at, Coming::got, c); c->note(); return c;
+}
+enum Fetched { ALL, STOPPED, CUT, NO_GOOD, NO_ROOM };
+Fetched fetch(const Version& v, const std::vector<Piece>& all) {
+    mkdir(PACKS, 0777); uint64_t from = 0, need = 0, size = 0; if (FILE* f = fopen(begun(v).c_str(), "r")) { unsigned long long n = 0; if (fscanf(f, "%llu", &n) == 1) from = n; fclose(f); }
+    for (const Piece& p : all) if (!from || sizeOf(PACKS + p.path) != int64_t(p.size)) need += p.size;
+    if (!enough(need)) return NO_ROOM;
+    int empty = 0;
+    for (;;) {
+        Coming c(from); c.part = begun(v); c.url = v.url; for (const Piece& p : all) c.list[p.path] = p.size;
+        if (!from) if (FILE* f = fopen(c.part.c_str(), "w")) { fprintf(f, "0\n"); fclose(f); }
+        pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 256 << 10); pthread_t t;
+        if (pthread_create(&t, &a, [](void* p) -> void* { Coming& c = *static_cast<Coming*>(p); attempt(&c); c.over = true; return nullptr; }, &c)) return CUT;
+        show(); s_answer = 0; const std::string say = "Downloading " + v.name + ". This is only done once.\n\nYou can stop with the Back button and go on later.";
+        const bool open = window(msgType(MSG_DIALOG_MUTE_ON | MSG_DIALOG_SINGLE_PROGRESSBAR), say.c_str(), answered); int at = 0; uint64_t second = 0; const uint64_t began = ticks(), was = from;
+        while (!c.over) {
+            show(); if (open && s_answer) c.stop = true;
+            if (c.all) size = c.all;
+            if (!size || ticks() - second < TICKS) continue;
+            second = ticks(); const uint64_t come = c.come; const int percent = int(std::min<uint64_t>(come * 100 / size, 100)); char line[64]; const unsigned speed = unsigned((come - was) * TICKS / std::max<uint64_t>(ticks() - began, 1) >> 10);
+            if (speed) { const unsigned left = unsigned((size - come) / 1024 / speed / 60) + 1; snprintf(line, sizeof line, "%u of %u MB, about %u min left", unsigned(come >> 20), unsigned(size >> 20), left); } else snprintf(line, sizeof line, "%u of %u MB", unsigned(come >> 20), unsigned(size >> 20));
+            if (open && !s_answer) { msgDialogProgressBarSetMsg(MSG_PROGRESSBAR_INDEX0, line); if (percent > at) { msgDialogProgressBarInc(MSG_PROGRESSBAR_INDEX0, percent - at); at = percent; } }
+        }
+        pthread_join(t, nullptr); if (open && !s_answer) msgDialogAbort(); settle();
+        ps3_log("[import] downloaded to %llu of %llu in %u s: %d %s\n", (unsigned long long)c.safe, (unsigned long long)size, unsigned((ticks() - began) / TICKS), c.error, c.wrong.c_str());
+        if (c.done) return ALL;
+        if (!c.wrong.empty()) return NO_GOOD;
+        if (c.stop) return STOPPED;
+        empty = c.safe > from ? 0 : empty + 1; from = c.safe; if (empty == 3) return CUT;
+        for (int i = 0; i < 120; i++) show();
+    }
+}
+std::vector<Version> listed() {
+    std::vector<Version> out; char line[512]; FILE* f = fopen(PS3_USRDIR "/versions.txt", "r"); if (!f) return out;
+    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() >= 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; if (w.size() > 5) v.song = w[5]; if (w.size() > 6) v.url = w[6]; v.here = w[0].empty(); out.push_back(v); } }
+    fclose(f); return out;
+}
+}
+bool import_fetch() {
+    const char* const asked = PS3_USRDIR "/data/fetch.txt"; FILE* f = fopen(asked, "r"); if (!f) return true;
+    int k = -1; const bool read = fscanf(f, "%d", &k) == 1; fclose(f); unlink(asked);
+    const std::vector<Version> all = listed(); if (!read || k < 0 || k >= int(all.size()) || !online_fetch) return true;
+    const Version& v = all[size_t(k)]; const std::vector<Piece> list = pieces(v.list); if (sizeOf(checked(v)) >= 0 || list.empty()) return true;
+    if (!ask((v.name + (sizeOf(begun(v)) >= 0 ? " is not all here yet.\n\nGo on with the download?" : " can be downloaded now, from the makers' own page. It is about 1.5 GB and may take a while.\n\nIt can also be copied from a USB drive.\n\nDownload it?")).c_str(), true)) return false;
+    for (;;) {
+        while (!online_connected()) if (!ask("This console is not connected to the internet.\n\nConnect it in its network settings.\n\nLook again?", true)) return false;
+        const Fetched r = fetch(v, list); if (r == STOPPED || r == NO_ROOM) return false;
+        if (r == ALL) { if (take(v, list, "")) return true; unlink(begun(v).c_str()); }
+        else if (r == NO_GOOD) unlink(begun(v).c_str());
+        if (!ask(r == CUT ? "The connection was lost. What has come in so far is kept.\n\nGo on?" : "The download is damaged and has to start again. If that happens more than once, copy the files from a USB drive.\n\nTry again?", true)) return false;
+    }
 }
 std::vector<Version> import_versions() {
-    std::vector<Version> out; char line[512]; FILE* f = fopen(PS3_USRDIR "/versions.txt", "r"); if (!f) return out;
-    while (fgets(line, sizeof line, f)) { const auto w = split(line); if (w.size() >= 4) { Version v; v.program = w[0]; v.list = w[1]; v.name = w[2]; v.about = w[3]; v.here = w[0].empty(); out.push_back(v); } }
-    fclose(f);
+    std::vector<Version> out = listed();
     for (Version& v : out) if (!v.here && sizeOf(PS3_USRDIR "/" + v.program) > 0) {
         if (sizeOf(checked(v)) >= 0) { v.here = true; continue; }
         const std::vector<Piece> all = pieces(v.list); if (all.empty()) continue;
-        if (sizeOf(PACKS + all[0].path) == int64_t(all[0].size) && take(v, all, "")) { v.here = true; continue; }
+        v.get = !v.url.empty() && sizeOf(PS3_USRDIR "/net/Sys/ca.pem") > 0;
+        if (sizeOf(begun(v)) < 0 && sizeOf(PACKS + all[0].path) == int64_t(all[0].size) && take(v, all, "")) { v.here = true; continue; }
         std::string from; for (const std::string& d : drives()) { int left = 400; if (find(d, 2, left, all[0].path, &from)) break; }
         if (!from.empty() && ask((v.name + " is on the USB drive.\n\nCopy it to the console?").c_str(), true)) v.here = take(v, all, from);
     }

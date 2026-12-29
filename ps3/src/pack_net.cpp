@@ -46,7 +46,9 @@ bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; at(c.gpr[23] + 0xFC) = a
 template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) ask(state(c)); return goes_on(c); }
 bool frame_end(CpuContext& c) {
     if (!s_on) return goes_on(c);
-    online_frame_end(state(c)); { static bool was; if (online_drives() != was) ps3_presence(was = !was); }
+    online_frame_end(state(c)); 
+    static int wait, in, of; static const char* where;
+    if (online_where && ++wait >= 60) { wait = 0; int p = 0, m = 0; const char* const w = online_where(&p, &m); if (w != where || p != in || m != of) ps3_presence(where = w, in = p, of = m); }
     if (menu_account_wanted()) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); ps3_again(); }  // ps3_main.cpp reads it
     return goes_on(c);
 }

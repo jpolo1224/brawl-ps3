@@ -24,14 +24,14 @@ void kernel_start();
 void ps3_free_memory(unsigned* system, unsigned* own);
 // For ARMSX3, which shows on Discord what is being played: the version's title (the fifth thing in its line of versions.txt; none, no
 // title), which picture, and whether a match over the network runs. The whole file each time: a line that is not there is not shown
-void ps3_presence(bool online) {
+void ps3_presence(const char* text, int players, int most) {
     std::string title; if (FILE* f = fopen(PS3_USRDIR "/versions.txt", "r")) { char l[256]; for (int i = 0; i <= (pack_start ? 1 : 0); i++) title = fgets(l, sizeof l, f) ? l : ""; fclose(f); }
     for (int i = 0; i < 4; i++) { const size_t q = title.find('|'); title = q == std::string::npos ? "" : title.substr(q + 1); }
     title = title.substr(0, title.find_first_of("|\r\n"));
     FILE* f = fopen(PS3_USRDIR "/presence.txt", "w"); if (!f) return;
     if (!title.empty()) fprintf(f, "title=%s\n", title.c_str());
     if (pack_start) fputs("pack=1\n", f);
-    if (online) fputs("text=In an online match\n", f);
+    if (text) { fprintf(f, "text=%s\n", text); if (players > 0 && players <= most) fprintf(f, "players=%d\nmax=%d\n", players, most); }
     fclose(f);
 }
 namespace {
@@ -81,12 +81,13 @@ void* watch(void*) {
 }
 void say_free(const char* when) { unsigned system, own; ps3_free_memory(&system, &own); ps3_log("[ps3] %s: %u KB of memory not taken, %u KB free in what was\n", when, system, own); }
 void* run(void*) {
-    ps3_presence(false);
+    ps3_presence(nullptr, 0, 0);
     ps3_start_runtime(); say_free("at the start");
     if (!ps3_map_memory()) return nullptr;
     say_free("with the game's memory");
     if (!import_files()) ps3_quit("no game to play");
     std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
+    if (pack_start && !import_fetch()) { ps3_program[0] = 0; ps3_again(); }
     if (pack_start && online_account) { const char* const asked = PS3_USRDIR "/data/account.txt"; const bool open = !access(asked, F_OK); if (open) unlink(asked); online_account(PS3_USRDIR "/net", open); }
     settings_load(); gx::start(); say_free("with the drawing"); menu_choose(versions);
     loadGame(); ps3_start_shared_block(); lowMemory();

@@ -10,6 +10,10 @@ struct OnlineState { uint32_t* gpr; uint32_t* lr; void* all; uint32_t size; };
 enum OnlineNext { ONLINE_FRAME, ONLINE_SKIP, ONLINE_CALL };      // go on; not this time; call `target`, then ask again
 void online_account(const char* folder, bool open) ONLINE_MAY;    // before the game: who is playing; `open`: the player asked for it
 bool online_start(const char* folder) ONLINE_MAY;
+bool online_connected() ONLINE_MAY;
+// A file from the internet from a place in it on, handed over piece by piece (`all`: its size, 0 unknown) until `got` says no.
+// `proofs`: whom to believe. 0: it ended, or was told to; else what went wrong
+int online_fetch(const char* url, const char* proofs, uint64_t from, bool (*got)(void* with, const uint8_t* p, uint32_t n, uint64_t all), void* with) ONLINE_MAY;
 int online_top(const OnlineState& s, uint32_t* target) ONLINE_MAY;
 void online_frame_end(const OnlineState& s) ONLINE_MAY;
 void online_loop_end(const OnlineState& s) ONLINE_MAY;
@@ -21,6 +25,7 @@ void online_pads_done(const OnlineState& s) ONLINE_MAY;
 void online_pad(int channel, uint8_t record[12]) ONLINE_MAY;     // the record of a controller, as the game is about to get it
 int online_motor(int channel) ONLINE_MAY;                        // whose controller shakes, -1: nobody's
 void online_stop() ONLINE_MAY;
+const char* online_where(int* players, int* most) ONLINE_MAY;      // the match or the room the player is in, nothing: neither; about once a second
 
 bool online_on();                                                // it is there and has started: the pads are read before that
 

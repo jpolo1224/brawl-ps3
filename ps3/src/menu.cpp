@@ -3,6 +3,7 @@
 #include "menu.h"
 #include "ps3_runtime.h"
 #include "font.h"
+#include "song.h"
 #include "import.h"
 #include "../gx/src/video/rsx/pad_pictures.h"
 #include <atomic>
@@ -313,7 +314,7 @@ void paintChoice(const std::vector<Version>& all, float at, float now, float dar
         else { round(x, y, w, h, r, mix(0x10152AFFu, TOP[i & 3], light), mix(0x0A0D1CFFu, LOW[i & 3], light)); }
         outline(x - 1, y - 1, w + 2, h + 2, r + 1, near > .5f ? WHITE : 0xE6F0FFC0u);
         if (!all[i].here || forOnline(all[i])) {  // on the card, at its foot
-            const bool here = all[i].here; const char* const says = here ? "Works online" : "Please install"; const float pw = wide(says, 23) + 62, py = y + h - 54;
+            const bool here = all[i].here; const char* const says = here ? "Works online" : all[i].get ? "Press X to download" : "Please install"; const float pw = wide(says, 23) + 62, py = y + h - 54;
             round(mid - pw / 2, py, pw, 38, 19, here ? 0x1FB45CFFu : 0xE08A1EFFu, here ? 0x0F8A42FFu : 0xB8620AFFu); outline(mid - pw / 2, py, pw, 38, 19, WHITE);
             round(mid - pw / 2 + 15, py + 12, 14, 14, 7, WHITE, WHITE); text(mid - pw / 2 + 38, py + 5, 23, says, WHITE);
         }
@@ -353,7 +354,8 @@ void menu_choose(const std::vector<Version>& all) {
     int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
     if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
     if (test < 0) {
-        pictures(); cards(all.size()); s_choosing = true; float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
+        pictures(); cards(all.size()); s_choosing = true; for (const Version& v : all) if (v.here && !v.song.empty()) { song_start((PS3_USRDIR "/pack" + v.song).c_str()); break; }
+        float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
         for (;;) {
             const float t = float(ticks() - from) / float(TICKS); paintChoice(all, at, t, dark, note); s_front.store(1, std::memory_order_release);
             usleep(16000); input_field(); const unsigned hit = s_held & ~was; was = s_held;
@@ -361,15 +363,15 @@ void menu_choose(const std::vector<Version>& all) {
             if (dark > 0) dark -= .06f;
             if (hit & (M_LEFT | M_RIGHT)) { now = (now + (hit & M_RIGHT ? 1 : int(all.size()) - 1)) % int(all.size()); note = ""; }
             if ((hit & M_MORE) && online(all[size_t(now)])) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); go = true; }  // its own program asks (ps3_main.cpp)
-            if (hit & M_OK) { if (all[size_t(now)].here) go = true; else { static std::string say; say = all[size_t(now)].name + " is not installed. Put its files on a USB drive, plug it in and start again."; note = say.c_str(); } }
+            if (hit & M_OK) { if (all[size_t(now)].here) go = true; else if (all[size_t(now)].get) { if (FILE* f = fopen(PS3_USRDIR "/data/fetch.txt", "w")) { fprintf(f, "%d\n", now); fclose(f); } go = true; } else { static std::string say; say = all[size_t(now)].name + " is not installed. Put its files on a USB drive, plug it in and start again."; note = say.c_str(); } }
             at += (float(now) - at) * .25f;
         }
-        s_front.store(0, std::memory_order_release); s_choosing = false; usleep(50000); s_newest.store(-1);
+        song_stop(); s_front.store(0, std::memory_order_release); s_choosing = false; usleep(50000); s_newest.store(-1);
         if (FILE* f = fopen(CHOSEN_AT, "w")) { fprintf(f, "%d\n", now); fclose(f); }
     } else now = test;
     ps3_log("[ps3] version %d\n", now);
-    if (!all[size_t(now)].program.empty() && all[size_t(now)].here) {
-        const std::string p = PS3_USRDIR "/" + all[size_t(now)].program; fflush(stderr);
+    if (!all[size_t(now)].program.empty() && (all[size_t(now)].here || all[size_t(now)].get)) {
+        const std::string p = PS3_USRDIR "/" + all[size_t(now)].program; fflush(stderr); ps3_sound_quiet();
         s_front.store(2, std::memory_order_release); for (int i = 0; i < 300 && s_front.load() != 3; i++) usleep(10000);
         sysProcessExitSpawn2(p.c_str(), nullptr, nullptr, nullptr, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M);
         ps3_quit("the other program does not start");

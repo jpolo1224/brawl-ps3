@@ -18,8 +18,9 @@ LIBS="$MORE -lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -l
 ( cd "$O" && "$B-ar" x "$L/libstdc++.a" globals_io.o && for c in $("$B-objdump" -h globals_io.o | grep -oE "\.ctors\.[0-9]+"); do "$B-objcopy" --rename-section "$c=.ctors.60000" globals_io.o; done && mv globals_io.o o/ )
 # The toolkit's glob() setup asks for memory, and has the same turn as the C library's lock setup, which has to come first
 ( cd "$O" && "$B-ar" x "$L/librt.a" globfile.o && "$B-objcopy" --rename-section .ctors.65430=.ctors.65000 globfile.o && mv globfile.o o/ )
-# The game's code comes first: it then lies at the same address in every build, and an emulator keeps what it compiled of it
-sed 's/\*(\.text \.stub \.text\.\* \.gnu\.linkonce\.t\.\*)/KEEP (*(.text.game)) &/' "$L/lv2.ld" > "$O/game.ld"; grep -q 'KEEP (\*(.text.game))' "$O/game.ld"
+# The game's code comes first: it then lies at the same address in every build, and an emulator keeps what it compiled of it.
+# There is room before it for the jumps the linker adds when the program gets long: they go to the front of all
+sed 's/\*(\.text \.stub \.text\.\* \.gnu\.linkonce\.t\.\*)/KEEP (*(.text.lead)) . = 0x380; KEEP (*(.text.game)) &/' "$L/lv2.ld" > "$O/game.ld"; grep -q 'KEEP (\*(.text.game))' "$O/game.ld"
 # Behind it our own functions that run in every picture, the most used first (tools/own_hot.txt, from counted matches): together
 # they take fewer lines and pages of a PS3's caches
 python3 -I - "$R/tools/own_hot.txt" "$O/game.ld" <<'P'
@@ -47,7 +48,9 @@ for i, n in enumerate(names):
     print(f'\t.section ".opd","aw"\n\t.align 3\n\t.globl {n}\n{n}:\n\t.quad .Lm{i}, .TOC.@tocbase, 0')
     print(f'\t.section ".rodata.missing","a"\n.Ln{i}:\n\t.asciz "{n}"')
     print(f'\t.section ".text.missing","ax"\n\t.align 2\n.Lm{i}:\n\tlis 3, .Ln{i}@h\n\tori 3, 3, .Ln{i}@l\n\tclrldi 3, 3, 32\n\tb .Lgo')
-print('''	.section ".text.missing","ax"
+print('''	.section ".text.lead","ax"
+	nop
+	.section ".text.missing","ax"
 .Lgo:
 	mflr 0
 	std 0, 16(1)
@@ -67,7 +70,7 @@ problems | tee "$O/left.txt" | head -20
 [ -s "$O/left.txt" ] && exit 1
 tail -3 "$O/link.log"
 "$B-size" "$R/out/game.elf"
-grep -qE "0x0*10280 +ps3_game_code" "$O/game.map" || { echo "the game's code lies elsewhere than CODE_AT in tools/lift/lift.h says"; exit 1; }
+grep -qE "0x0*10600 +ps3_game_code" "$O/game.map" || { echo "the game's code lies elsewhere than CODE_AT in tools/lift/lift.h says"; exit 1; }
 python3 -I "$R/tools/ctors.py" "$R/out/game.elf"
 # The game's code knows our pieces by their number: the tables have to be as long as the lists it was made with
 G=$O/../from/ps3/src/game_image.h; [ -z "$TREE" ] || G=$R/ps3/src/game_image.h
