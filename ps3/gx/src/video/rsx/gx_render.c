@@ -4888,7 +4888,7 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
      * arena (GCM_LOCATION_CELL) instead of the local-memory arena. */
     {
         extern int  spu_vtx_active(void);
-        extern u8  *spu_vtx_reserve(u32 cnt, u32 *io_off);
+        extern u8  *spu_vtx_reserve_sure(u32 cnt, u32 *io_off);
         extern int  spu_vtx_submit(const SpuVtxJob *j);
         extern u64  g_spu_fallbacks;
         extern u64  g_spu_too_big;
@@ -4922,7 +4922,7 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
         }
         if (vertex_count <= SMALL_CORNERS && small_fits(g, sh->xinfo, prim, vertex_count) && small_format(g, vat, data_addr, vertex_size)) {
             u32 io_off;
-            u8 *dst = spu_vtx_reserve(vertex_count, &io_off);
+            u8 *dst = spu_vtx_reserve_sure(vertex_count, &io_off);
             if (dst && small_put(g, data_addr, vertex_count, vertex_size, carried, g_xf_mat_carry ? &g->xf.mem[0x100C] : NULL, (RenderVertex *)dst)) {
                 posmtx_idx = 0xFFu;
                 spu_draw_io_off = io_off;
@@ -4959,7 +4959,7 @@ extern u32 g_draw_info_idx; extern int g_draw_info_arm; extern u32 g_draw_info_m
              * vertices long. More than one job can carry goes out as several,
              * whose vertices end up side by side. */
             SpuVtxJob job; u32 io_off, at;
-            u8 *dst = spu_vtx_reserve(vertex_count, &io_off);
+            u8 *dst = spu_vtx_reserve_sure(vertex_count, &io_off);
             int jb = dst != NULL && vertex_count != 0;
             prof_enter(PH_SPUJOB);
             for (at = 0; jb && at < vertex_count; at += SPU_VTX_MAX_VERTS) {
@@ -5562,9 +5562,24 @@ static void kept_forget(void)
  * picture of the next level, which needs all of it at once. */
 static u32 s_kept_live, s_kept_idle;        /* corners drawn from the store this picture; pictures in a row with few */
 int g_kept_forget;                          /* debug/forget.txt: now, whatever is drawn */
+/* A scene that finds the store full of another one's shapes is converted anew for every picture, and past the passing
+ * room it falls to the main processor. Then the store is begun again at once: 900 pictures are minutes at the speed that
+ * is left. If that comes round again soon the scene is larger than the store, and each time it waits twice as long. */
+#define KEPT_SHORT 40000u                   /* corners a picture */
+static u32 s_kept_short, s_kept_gap = 30u;  /* corners without room this picture; pictures from one beginning to the next */
+static int kept_too_short(void)
+{
+    const u32 since = s_tex_frame - s_kept_reset;
+    const int is = s_kept_short > KEPT_SHORT;
+    s_kept_short = 0;
+    if (!is || s_kept_waiting || since < s_kept_gap) return 0;
+    s_kept_gap = since >= s_kept_gap * 2u ? 30u : s_kept_gap < 450u ? s_kept_gap * 2u : 900u;
+    return 1;
+}
 static void kept_picture(void)
 {
     extern u32 g_keep_used;
+    if (kept_too_short()) { s_kept_idle = s_kept_live = 0; kept_forget(); return; }
     s_kept_idle = g_keep_used > 6u << 20 && s_kept_live < g_keep_used / (SPU_RV_BYTES * 12u) ? s_kept_idle + 1u : 0u;
     s_kept_live = 0;
     if (g_kept_forget && !s_kept_waiting) { g_kept_forget = 0; kept_forget(); return; }
@@ -5585,6 +5600,7 @@ static int kept_room(RunKept *e, u32 vtot, u32 itot)
     e->idx = e->dst ? spu_vtx_keep_alloc(itot * 2u + 16u, &e->idx_off, !s_kept_waiting) : NULL;
     if (e->idx) { e->room_v = vtot; e->room_i = itot; return 1; }
     e->dst = NULL;
+    s_kept_short += vtot;
     if (s_kept_waiting) return 0;
     e->retry = s_tex_frame + 60u;
     if (s_tex_frame - s_kept_reset > 900u) {    /* a new place: begin again */
@@ -5712,6 +5728,7 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
 {
 #ifdef __PS3__
     extern u8 *spu_vtx_reserve(u32 cnt, u32 *io_off);
+    extern u8 *spu_vtx_reserve_sure(u32 cnt, u32 *io_off);
     extern u8 *spu_vtx_reserve_idx(u32 count, u32 *io_off);
     extern int spu_vtx_submit(const SpuVtxJob *j);
     extern u32 spu_vtx_passing(void);
@@ -5824,6 +5841,11 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
     } else {
         dst = spu_vtx_reserve(vtot, &io_off);
         idx = dst ? spu_vtx_reserve_idx(itot, &idx_off) : NULL;
+        if (!idx) {                         /* both in one, so that both are there or neither */
+            const u32 both = vtot + (itot * 2u + SPU_RV_BYTES * 2u - 1u) / (SPU_RV_BYTES * 2u) * 2u;
+            dst = spu_vtx_reserve_sure(both, &io_off);
+            idx = dst ? dst + (size_t)vtot * SPU_RV_BYTES : NULL; idx_off = io_off + vtot * SPU_RV_BYTES;
+        }
     }
     if (!idx)
         goto singly;
