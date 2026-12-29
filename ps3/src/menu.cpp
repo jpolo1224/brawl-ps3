@@ -33,14 +33,14 @@ extern "C" void gx_overlay_end(void);
 // ---- the settings
 #define FILE_AT PS3_USRDIR "/settings.txt"
 namespace {
-const char *const OFF_ON[] = {"Off", "On"}, *const ACTS[] = {"Nothing", "A (attack)", "B (special)", "X (jump)", "Y (jump)", "Z (grab)", "L (shield)", "R (shield)"};
+const char *const OFF_ON[] = {"Off", "On"}, *const ACTS[] = {"Nothing", "A (attack)", "B (special)", "X (jump)", "Y (jump)", "Z (grab)", "L (shield)", "R (shield)", "Walk, with the D-pad"}, *const MOVES[] = {"Left stick", "D-pad", "D-pad, swapped"};
 struct Setting { const char *key, *name; int low, high, step, standard; const char* const* names; };
 const Setting SETTINGS[S_COUNT] = {
     {"volume", "Volume", 0, 100, 5, 100, nullptr},
-    {"cross", "Cross", 0, 7, 1, ACT_A, ACTS}, {"circle", "Circle", 0, 7, 1, ACT_B, ACTS}, {"square", "Square", 0, 7, 1, ACT_X, ACTS}, {"triangle", "Triangle", 0, 7, 1, ACT_Y, ACTS},
-    {"l1", "L1", 0, 7, 1, ACT_Z, ACTS}, {"r1", "R1", 0, 7, 1, ACT_Z, ACTS}, {"l2", "L2", 0, 7, 1, ACT_L, ACTS}, {"r2", "R2", 0, 7, 1, ACT_R, ACTS},
+    {"cross", "Cross", 0, 8, 1, ACT_A, ACTS}, {"circle", "Circle", 0, 8, 1, ACT_B, ACTS}, {"square", "Square", 0, 8, 1, ACT_X, ACTS}, {"triangle", "Triangle", 0, 8, 1, ACT_Y, ACTS},
+    {"l1", "L1", 0, 8, 1, ACT_Z, ACTS}, {"r1", "R1", 0, 8, 1, ACT_Z, ACTS}, {"l2", "L2", 0, 8, 1, ACT_L, ACTS}, {"r2", "R2", 0, 8, 1, ACT_R, ACTS},
     {"dead_zone", "Stick dead zone", 5, 50, 1, 14, nullptr},
-    {"vibration", "Vibration", 0, 1, 1, 1, OFF_ON}, {"vibration_strength", "Vibration strength", 10, 100, 10, 100, nullptr}};
+    {"vibration", "Vibration", 0, 1, 1, 1, OFF_ON}, {"vibration_strength", "Vibration strength", 10, 100, 10, 100, nullptr}, {"move_with", "Move with", 0, 2, 1, 0, MOVES}};
 // Without A and B nobody gets through the menus: they always stay on a button
 const int NEEDED[] = {ACT_A, ACT_B};
 int holders(int act) { int n = 0; for (int i = S_CROSS; i <= S_R2; i++) n += set[i] == act; return n; }
@@ -145,7 +145,7 @@ void pictures() {  // ours: four bits a dot, in tiles of 8 x 8
 enum { DO_BACK = 100, DO_STANDARD };
 struct Tab { const char* name; short rows[12]; const char* note; };
 const Tab TABS[] = {
-    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, DO_STANDARD, DO_BACK, -1}, nullptr},
+    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, DO_STANDARD, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
     {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "What each button is on a GameCube controller. The game's own Controls menu goes by that."}};
 constexpr int TAB_COUNT = sizeof TABS / sizeof *TABS;
 int s_tab, s_row;

@@ -24,6 +24,15 @@ bool does(const padData& p, int act) {  // is one of the buttons held that do th
     const auto is = [&](unsigned on, int button) { return on && set[button] == act; };
     return is(p.BTN_CROSS, S_CROSS) || is(p.BTN_CIRCLE, S_CIRCLE) || is(p.BTN_SQUARE, S_SQUARE) || is(p.BTN_TRIANGLE, S_TRIANGLE) || is(p.BTN_L1, S_L1) || is(p.BTN_R1, S_R1) || is(p.BTN_L2, S_L2) || is(p.BTN_R2, S_R2);
 }
+// Moving with the D-pad: it pushes the left stick all the way, or half way while a button is held that is set to Walk, and the
+// stick is nothing (it may be broken) or the D-pad
+void directions(padData& p) {
+    if (!set[S_MOVE] || p.len <= 0) return;
+    const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128, right = !!p.BTN_RIGHT - !!p.BTN_LEFT, down = !!p.BTN_DOWN - !!p.BTN_UP;
+    const int far = (right && down ? 90 : 127) * (does(p, ACT_WALK) ? 55 : 100) / 100;
+    p.ANA_L_H = unsigned(128 + right * far); p.ANA_L_V = unsigned(127 + down * far); const bool swapped = set[S_MOVE] == 2;
+    p.BTN_LEFT = swapped && x < -70; p.BTN_RIGHT = swapped && x > 70; p.BTN_UP = swapped && y < -70; p.BTN_DOWN = swapped && y > 70;
+}
 uint16_t buttons(const padData& p) {
     uint16_t b = 0; if (p.len <= 0) return 0;
     if (does(p, ACT_A)) b |= A; if (does(p, ACT_B)) b |= B; if (does(p, ACT_X)) b |= X; if (does(p, ACT_Y)) b |= Y;
@@ -89,8 +98,8 @@ void input_field() {
             ps3_log("[pad] controller %d %s\n", n + 1, s.here ? "here" : "gone");
         }
         if (s.here && ioPadGetData(s.port, &now) == 0 && now.len > 0) s.real = now;
-        if (played(n)) continue;
-        s.pad = s.real; if (s_taken) nothing(s.pad);
+        if (played(n)) { directions(s.pad); continue; }
+        s.pad = s.real; if (s_taken) nothing(s.pad); directions(s.pad);
     }
     settingsMenu();
     for (Player& s : s_players) if (s.here && s.shaking != (s.motor && !s_taken && !menu_open && set[S_RUMBLE])) {

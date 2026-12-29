@@ -81,6 +81,8 @@ Use a wired connection if you can.
 | Start | Pause |
 | Select + Start | Settings |
 
+**Moving with the D-pad:** set **Move with** to **D-pad** in the settings (Select + Start). The left stick then does nothing. **D-pad, swapped** puts the taunts on the stick. To walk and to do tilt attacks, set one of the buttons to **Walk** and hold it.
+
 ## How you can help
 
 Play a few matches, then [open an issue](https://github.com/jpolo1224/brawl-ps3/issues) with:
