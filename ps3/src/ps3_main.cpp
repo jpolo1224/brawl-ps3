@@ -123,7 +123,9 @@ template <int I> static _READ_WRITE_RETURN_TYPE capped(struct _reent* r, void* c
     s_written[I] += size_t(n); return s_write[I](r, c, b, n);
 }
 template <int I> static void cap(FILE* f) { s_write[I] = f->_write; f->_write = capped<I>; }
-int main() {
+char ps3_program[256];  // where this program lies
+int main(int argc, char** argv) {
+    if (argc > 0 && argv && argv[0]) snprintf(ps3_program, sizeof ps3_program, "%s", argv[0]);
     freopen(PS3_USRDIR "/log.txt", "w", stderr); setvbuf(stderr, nullptr, _IOLBF, 1024);
     freopen(PS3_USRDIR "/out.txt", "w", stdout); setvbuf(stdout, nullptr, _IOLBF, 1024);
     cap<0>(stderr); cap<1>(stdout); ps3_log_err = stderr; ps3_log_out = stdout;

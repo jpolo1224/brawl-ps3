@@ -7,6 +7,7 @@
 #include "ps3_runtime.h"
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
 #include <memory>
 
 extern "C" void ps3_call_game(uint32_t address, CpuContext*); extern bool ps3_one_step;  // frames.cpp: a test match
@@ -43,8 +44,13 @@ bool one() { return ps3_one_step || (s_on && online_drives()); }
 bool elapsed(CpuContext& c) { if (one()) c.gpr[20] = 1; return goes_on(c); }
 bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; at(c.gpr[23] + 0xFC) = at<uint16_t>(c.gpr[23] + 0xF8); } return goes_on(c); }
 template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) ask(state(c)); return goes_on(c); }
+bool frame_end(CpuContext& c) {
+    if (!s_on) return goes_on(c);
+    online_frame_end(state(c)); if (menu_account_wanted()) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); ps3_again(); }  // ps3_main.cpp reads it
+    return goes_on(c);
+}
 #define STOP(n, name, does) NativeFunction s_stop##n(game::STOPS[n], does, name)
-STOP(0, "MainLoop", top); STOP(1, "MainLoopElapsed", elapsed); STOP(2, "MainLoopSteps", steps); STOP(3, "MainLoopFrameEnd", tell<online_frame_end>); STOP(4, "MainLoopEnd", tell<online_loop_end>);
+STOP(0, "MainLoop", top); STOP(1, "MainLoopElapsed", elapsed); STOP(2, "MainLoopSteps", steps); STOP(3, "MainLoopFrameEnd", frame_end); STOP(4, "MainLoopEnd", tell<online_loop_end>);
 STOP(5, "PadsRead", tell<online_pads_read>); STOP(6, "PadsDone", tell<online_pads_done>); STOP(7, "MatchMade", tell<online_match_made>); STOP(8, "StageFile", tell<online_stage_file>);
 }
 bool online_on() { return s_on; }
@@ -57,6 +63,7 @@ void online_message(const char* text, uint32_t ms, uint32_t colour) {  // comes 
     if (strncmp(text, "Ping", 4)) ps3_log("[net] on the screen: %s\n", text);
 }
 void online_quit(const char* why) { ps3_quit(why); }
+void online_need_account(const char* question) { if (!menu_ask_account(question)) menu_note("Playing online needs an account: Triangle in the version menu", 6000, 0xFFE9A8FFu); }
 // A program that was made with the plug-in needs its file; one that was made without has none
 bool pack_net_load() {
     { int count; const game::Module* m = ps3_modules(&count); if (!game::find(m, count, PLUGIN, 0)) return false; }

@@ -14,6 +14,7 @@
 #include <vector>
 #include <sys/process.h>
 #include <sysutil/sysutil.h>
+#include <sysutil/msg.h>
 #include <unistd.h>
 
 struct GxSink {  // ps3/gx/src/platform/ps3/renderer_glue.c
@@ -77,7 +78,10 @@ constexpr uint32_t CORNERS = 0x9C280000u, LIST_BYTES = 192u << 10, OURS = 0x9C40
 enum { LISTS = 4, MOST = 4000, SIDE = 512, BATCHES = 256, ROUND_X = 4, RING_X = 80, ROUND_Y = 340, ROUND = 64 };
 struct Corner { int16_t x, y; uint32_t color; uint16_t u, v; };
 static_assert(sizeof(Corner) == 12 && MOST * 4 * sizeof(Corner) <= LIST_BYTES);
-struct Picture { uint32_t at; uint16_t w, h; } s_picture[2] = {{OURS, SIDE, SIDE}, {GAMES, 256, 512}};
+// The cards of the start menu are in color; they lie where the game's memory is, which is not in use yet
+constexpr uint32_t CARDS = 0x90100000u, CARD_W = 352, CARD_H = 528, CARD_BYTES = CARD_W * CARD_H * 4; enum { CARD = 2, CARD_MOST = 4 };
+struct Picture { uint32_t at; uint16_t w, h; bool color; } s_picture[CARD + CARD_MOST] = {{OURS, SIDE, SIDE}, {GAMES, 256, 512},
+    {CARDS, CARD_W, CARD_H, true}, {CARDS + CARD_BYTES, CARD_W, CARD_H, true}, {CARDS + 2 * CARD_BYTES, CARD_W, CARD_H, true}, {CARDS + 3 * CARD_BYTES, CARD_W, CARD_H, true}};
 struct Batch { uint32_t picture, first, count; };
 struct List { Batch batch[BATCHES]; uint32_t batches; } s_list[LISTS];
 Corner* s_to; List* s_now; uint32_t s_n;
@@ -251,8 +255,6 @@ void menu_play() {
     bp(0x40, 0); bp(0x41, 1 | 1 << 3 | 5 << 5 | 4 << 8); bp(0x42, 0);  // no depth; drawn over what is there by its alpha
     bp(0xF1, 0); bp(0xF3, 7 << 16 | 7 << 19); bp(0xF5, 0); bp(0xF6, 1 << 2); bp(0xF7, 2 | 3 << 2);
     bp(0x28, 1 << 6);
-    bp(0xC0, 2 << 12 | 4 << 8 | 8 << 4 | 15 | 1 << 19);              // the texture chooses between two colors
-    bp(0xC1, 1 << 13 | 2 << 10 | 4 << 7 | 7 << 4 | 1 << 19);
     bp(0xC2, 15 << 12 | 0 << 8 | 10 << 4 | 15 | 1 << 19);            // times the corners' color
     bp(0xC3, 7 << 13 | 0 << 10 | 5 << 7 | 7 << 4 | 1 << 19);
     s.load_cp(s.ctx, 0x50, 1 << 9 | 1 << 13); s.load_cp(s.ctx, 0x60, 1);
@@ -269,7 +271,9 @@ void menu_play() {
     const List& l = s_list[k];
     for (uint32_t i = 0; i < l.batches; i++) {
         const Batch& b = l.batch[i]; const Picture& t = s_picture[b.picture];
-        bp(0x80, 1 << 4 | 4 << 5); bp(0x84, 0); bp(0x88, uint32_t(t.w - 1) | uint32_t(t.h - 1) << 10); bp(0x94, (t.at & 0x1FFFFFFFu) >> 5);
+        bp(0xC0, t.color ? 15 << 12 | 15 << 8 | 15 << 4 | 8 | 1 << 19 : 2 << 12 | 4 << 8 | 8 << 4 | 15 | 1 << 19);  // the texture itself, or it chooses between two colors
+        bp(0xC1, t.color ? 7 << 13 | 7 << 10 | 7 << 7 | 4 << 4 | 1 << 19 : 1 << 13 | 2 << 10 | 4 << 7 | 7 << 4 | 1 << 19);
+        bp(0x80, 1 << 4 | 4 << 5); bp(0x84, 0); bp(0x88, uint32_t(t.w - 1) | uint32_t(t.h - 1) << 10 | (t.color ? 6u << 20 : 0)); bp(0x94, (t.at & 0x1FFFFFFFu) >> 5);
         bp(0x30, t.w - 1u); bp(0x31, t.h - 1u);
         for (uint32_t done = 0; done < b.count;) {
             const uint32_t n = b.count - done < 2048 ? b.count - done : 2048;
@@ -282,40 +286,57 @@ void menu_play() {
 // ---- the start: which version to play
 namespace {
 std::atomic<int> s_front{0};  // 1: the graphics thread shows it
-constexpr float WIDE = 520, HIGH = 330, BETWEEN = 40;
+constexpr float WIDE = 312, HIGH = 468, BETWEEN = 72;
 void middle(float x, float y, float size, const std::string& s, uint32_t c, uint32_t d) { text(x - wide(s.c_str(), size) / 2, y, size, s.c_str(), c, d); }
 uint32_t faint(uint32_t c, float a) { return (c & ~255u) | uint32_t(float(c & 255) * a); }
+bool s_card[CARD_MOST];
+void cards(size_t n) {
+    for (size_t i = 0; i < n && i < CARD_MOST; i++) { char p[128]; snprintf(p, sizeof p, PS3_USRDIR "/card%u.bin", unsigned(i)); if (FILE* f = fopen(p, "rb")) { s_card[i] = fread(ram(s_picture[CARD + i].at), 1, CARD_BYTES, f) == CARD_BYTES; fclose(f); } }
+}
 bool online(const Version& v) { static const bool files = !access(PS3_USRDIR "/net/plugin.rel", F_OK); return files && v.here && !v.program.empty(); }  // it can play over the network
+bool forOnline(const Version& v) { static const bool files = !access(PS3_USRDIR "/net/plugin.rel", F_OK); return files && !v.program.empty(); }
 void paintChoice(const std::vector<Version>& all, float at, float now, float dark, const char* note) {
     int k = 0; while (k == s_newest.load() || k == s_playing.load() || k == s_before.load()) k++;
     s_to = reinterpret_cast<Corner*>(ram(CORNERS + uint32_t(k) * LIST_BYTES)); s_n = 0; s_now = &s_list[k]; s_now->batches = 0;
-    constexpr uint32_t WHITE = 0xFFFFFFFFu; static const uint32_t TOP[] = {0xD8453CFFu, 0x3F7FE0FFu, 0x35A877FFu, 0x8A55CCFFu}, LOW[] = {0x7A1420FFu, 0x17337EFFu, 0x0F5548FFu, 0x3E1F78FFu};
-    box(0, 0, 1280, 360, 0x0B1024FFu, 0x1A2350FFu); box(0, 360, 1280, 360, 0x1A2350FFu, 0x070A18FFu);
-    for (int i = 0; i < 46; i++) {  // small lights that rise
-        const float r = float(i * 7919 % 101) / 101, s = 3 + r * 9, x = float(i * 4561 % 1280) + 24 * sinf(now * (.2f + r * .3f) + float(i)), y = 740 - fmodf(now * (12 + 30 * r) + float(i * 3571 % 760), 780);
-        put(0, x, y, s, s, ROUND_X, ROUND_Y, ROUND, ROUND, faint(0xBFD4FFFFu, .10f + .22f * r), faint(0xBFD4FFFFu, .10f + .22f * r));
-    }
-    middle(640, 70, 46, "Choose a version", WHITE, 0xC8D6FFFFu);
-    const float n = float(all.size()), step = WIDE + BETWEEN, all_ = n * step - BETWEEN, from = all_ <= 1200 ? 640 - all_ / 2 : 640 - WIDE / 2 - at * step;
+    constexpr uint32_t WHITE = 0xFFFFFFFFu, INK = 0x24407CFFu; static const uint32_t TOP[] = {0xD8453CFFu, 0x3F7FE0FFu, 0x35A877FFu, 0x8A55CCFFu}, LOW[] = {0x7A1420FFu, 0x17337EFFu, 0x0F5548FFu, 0x3E1F78FFu};
+    box(0, 0, 1280, 360, 0xA9C6F0FFu, 0xF2F8FFFFu); box(0, 360, 1280, 360, 0xF2F8FFFFu, 0xA9C6F0FFu);
+    for (int y = 0; y < 720; y += 8) box(0, float(y), 1280, 3, 0xFFFFFF50u);  // fine lines, as on a Wii
+    middle(640, 34, 42, "Which game would you like to play?", INK, INK);
+    const float n = float(all.size()), step = WIDE + BETWEEN, all_ = n * step - BETWEEN, from = all_ <= 1240 ? 640 - all_ / 2 : 640 - WIDE / 2 - at * step;
     for (size_t i = 0; i < all.size(); i++) {
         float near = 1 - fabsf(float(i) - at); if (near < 0) near = 0;
-        const float big = .94f + .06f * near, w = WIDE * big, h = HIGH * big, x = from + float(i) * step + (WIDE - w) / 2, y = 190 + (HIGH - h) / 2, a = (all[i].here ? 1.0f : .45f) * (.62f + .38f * near);
-        const float glow = near * (.75f + .25f * sinf(now * 3.2f));
-        if (near > 0) for (int g = 3; g; g--) round(x - 5 * float(g), y - 5 * float(g), w + 10 * float(g), h + 10 * float(g), 34 + 5 * float(g), faint(0xFFE07AFFu, .16f * glow), faint(0xFFB53CFFu, .16f * glow));
-        round(x + 6, y + 10, w, h, 34, 0x00000070u, 0x00000070u);
-        round(x, y, w, h, 34, mix(0x10152AFFu, TOP[i & 3] | 255u, a), mix(0x0A0D1CFFu, LOW[i & 3] | 255u, a));
-        round(x + 10, y + 10, w - 20, h * .42f, 26, 0xFFFFFF24u, 0xFFFFFF04u);
-        outline(x + 4, y + 4, w - 8, h - 8, 30, faint(near > .5f ? 0xFFE9A8FFu : WHITE, .35f + .6f * near));
-        float size = 64; while (size > 30 && wide(all[i].name.c_str(), size) > w - 60) size -= 2;
-        middle(x + w / 2 + 2, y + h / 2 - size * .72f + 4, size, all[i].name, 0x00000090u, 0x00000090u); middle(x + w / 2, y + h / 2 - size * .72f, size, all[i].name, faint(WHITE, .5f + .5f * a), faint(0xE4ECFFFFu, .5f + .5f * a));
-        middle(x + w / 2, y + h - 74, 25, all[i].here ? all[i].about : "Not on this console yet", faint(WHITE, .5f + .35f * a), faint(WHITE, .5f + .35f * a));
+        const float big = .86f + .14f * near, w = WIDE * big, h = HIGH * big, x = from + float(i) * step + (WIDE - w) / 2, y = 102 + (HIGH - h) / 2, r = 23 * big, mid = x + w / 2, glow = near * (.7f + .3f * sinf(now * 3.2f));
+        if (near > 0) for (int g = 3; g; g--) round(x - 5 * float(g), y - 5 * float(g), w + 10 * float(g), h + 10 * float(g), r + 5 * float(g), faint(0x3FA0FFFFu, .22f * glow), faint(0x1F6CFFFFu, .22f * glow));
+        round(x + 4, y + 9, w, h, r, 0x1A305060u, 0x1A305060u);
+        const float light = (all[i].here ? 1.0f : .5f) * (.72f + .28f * near); const uint32_t c = uint32_t(255 * light) * 0x01010100u | 255u;
+        if (i < CARD_MOST && s_card[i]) put(uint32_t(CARD + i), x, y, w, h, 0, 0, CARD_W, CARD_H, c, c);
+        else { round(x, y, w, h, r, mix(0x10152AFFu, TOP[i & 3], light), mix(0x0A0D1CFFu, LOW[i & 3], light)); }
+        outline(x - 1, y - 1, w + 2, h + 2, r + 1, near > .5f ? WHITE : 0xE6F0FFC0u);
+        if (forOnline(all[i])) {  // on the card, at its foot
+            const char* const says = "Works online"; const float pw = wide(says, 23) + 62, py = y + h - 54;
+            round(mid - pw / 2, py, pw, 38, 19, 0x1FB45CFFu, 0x0F8A42FFu); outline(mid - pw / 2, py, pw, 38, 19, WHITE);
+            round(mid - pw / 2 + 15, py + 12, 14, 14, 7, WHITE, WHITE); text(mid - pw / 2 + 38, py + 5, 23, says, WHITE);
+        }
+        float size = 30 + 6 * near; while (size > 20 && wide(all[i].name.c_str(), size) > WIDE + BETWEEN - 16) size -= 1;
+        middle(mid, 584, size, all[i].name, faint(INK, .6f + .4f * near), faint(INK, .6f + .4f * near));
+        middle(mid, 626, 21, all[i].here ? all[i].about : "Not on this console yet", faint(INK, .5f + .3f * near), faint(INK, .5f + .3f * near));
     }
-    if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 566, w, 46, 23, 0x000000A0u, 0x000000A0u); middle(640, 574, 24, note, 0xFFE9A8FFu, 0xFFE9A8FFu); }
-    middle(640, 640, 24, online(all[size_t(at + .5f)]) ? "Left / Right: choose    Cross: play    Triangle: online account" : all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", 0xFFFFFFC0u, 0xFFFFFFC0u);
+    if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 300, w, 46, 23, 0x10203CE8u, 0x10203CE8u); middle(640, 308, 24, note, WHITE, WHITE); }
+    middle(640, 674, 22, online(all[size_t(at + .5f)]) ? "Left / Right: choose    Cross: play    Triangle: online account" : all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", INK, INK);
     if (dark > 0) box(0, 0, 1280, 720, uint32_t(255 * (dark > 1 ? 1 : dark)));
     s_newest.store(k, std::memory_order_release);
 }
 }
+// The game goes on behind the window, and the graphics thread hears the answer
+volatile bool menu_asking; static volatile bool s_wanted;
+bool menu_ask_account(const char* question) {
+    if (menu_asking || s_wanted) return true;
+    menu_asking = true;
+    const s32 e = msgDialogOpen2(msgType(MSG_DIALOG_NORMAL | MSG_DIALOG_BTN_TYPE_YESNO), question,
+        [](msgButton b, void*) { s_wanted = b == MSG_DIALOG_BTN_YES; menu_asking = false; }, nullptr, nullptr);
+    if (e) { menu_asking = false; ps3_log("[net] no window for the account: %x\n", unsigned(e)); } return !e;
+}
+bool menu_account_wanted() { return s_wanted; }
 extern "C" void rsx_wait_idle(void);
 bool menu_front() {
     if (s_front.load(std::memory_order_acquire) == 2) { rsx_wait_idle(); s_front.store(3); for (;;) usleep(100000); }  // another program comes: nothing may be under way
@@ -332,7 +353,7 @@ void menu_choose(const std::vector<Version>& all) {
     int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
     if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
     if (test < 0) {
-        pictures(); s_choosing = true; float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
+        pictures(); cards(all.size()); s_choosing = true; float at = float(now), dark = 1; const uint64_t from = ticks(); unsigned was = ~0u; bool go = false; const char* note = "";
         for (;;) {
             const float t = float(ticks() - from) / float(TICKS); paintChoice(all, at, t, dark, note); s_front.store(1, std::memory_order_release);
             usleep(16000); input_field(); const unsigned hit = s_held & ~was; was = s_held;

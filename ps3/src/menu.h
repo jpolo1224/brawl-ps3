@@ -9,6 +9,9 @@ void settings_load();
 int settings_language();  // as the game's console counts them: 1 is English, all this disc has
 enum { M_UP = 1, M_DOWN = 2, M_LEFT = 4, M_RIGHT = 8, M_OK = 16, M_BACK = 32, M_PREV = 64, M_NEXT = 128, M_OPEN = 256, M_MORE = 512 };
 extern bool menu_open;
+extern volatile bool menu_asking;   // a window of the system's has a question: the game hears of nobody
+bool menu_ask_account(const char* question);            // puts it up; the answer comes later
+bool menu_account_wanted();          // it was yes
 void menu_input(unsigned held);  // once a refresh, by the thread that reads the controller; it also draws the menu up
 void menu_play();                // by the graphics thread, before a finished picture is copied out
 

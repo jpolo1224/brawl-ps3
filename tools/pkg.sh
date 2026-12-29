@@ -13,6 +13,7 @@ cp "$R/out/ci/spu/vtx_spu.elf" "$R/out/ci/spu/sound_spu.elf" "$D/USRDIR/"
 # the packs: a program for each (out/packs/<name>.elf, from tools/link.sh with PACK=1), the list of its files, and the names to choose from
 if [ -f "$R/mods/versions.txt" ]; then
   cp "$R/mods/versions.txt" "$D/USRDIR/"
+  for f in "$R"/mods/art/[0-9].png; do [ ! -f "$f" ] || python3 -I "$R/tools/card.py" "$f" "$D/USRDIR/card$(basename "$f" .png).bin"; done  # their pictures in the start menu
   tail -n +2 "$R/mods/versions.txt" | while IFS='|' read -r self list _; do
     cp "$R/mods/$list" "$D/USRDIR/"; "$B-strip" -o "$R/build/pack.elf" "$R/out/packs/${self%.self}.elf"; printf '\x66' | dd of="$R/build/pack.elf" bs=1 seek=7 conv=notrunc 2>/dev/null
     python3 -I "$R/tools/package.py" sign "$R/build/pack.elf" "$R/tools-local/sign" "$D/USRDIR/$self"
@@ -29,7 +30,7 @@ part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
   part "PSL1GHT and its RSX library" "$R/ps3/gx/src/librsx/LICENSE"
   [ ! -f "$R/out/net/ship/licences.txt" ] || cat "$R/out/net/ship/licences.txt"; } > "$D/USRDIR/licenses.txt"
 # nothing from the disc may ever ship as a file
-if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|sound_spu.elf|licenses.txt|versions.txt|pack[0-9].(self|txt)|net/(plugin.rel|lists.bin|Sys/ca.pem|Sys/Rollback/gp-v29.json))'; then echo "a file that doesn't belong in the package"; exit 1; fi
+if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|sound_spu.elf|licenses.txt|versions.txt|card[0-9].bin|pack[0-9].(self|txt)|net/(plugin.rel|lists.bin|Sys/ca.pem|Sys/Rollback/gp-v29.json))'; then echo "a file that doesn't belong in the package"; exit 1; fi
 python3 -I "$R/tools/package.py" "$R/build/stripped.elf" "$D" "$ID" "$R/tools-local/sign" "$R/out/btest.pkg"
 python3 -I "$R/tools/package.py" read "$R/out/btest.pkg" "$R/tools-local/sign"
 md5 "$R/out/btest.pkg"

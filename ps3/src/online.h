@@ -32,6 +32,7 @@ void online_say(const char* text);                               // for the log
 void online_message(const char* text, uint32_t ms, uint32_t colour);
 void online_local_pad(int channel, uint8_t record[12]);
 void online_quit(const char* why);
+void online_need_account(const char* question);                                 // the player chose to play online, and nobody is signed in
 // Before the game, over its own picture (import.cpp)
 bool online_ask(const char* text, bool question);                // yes; or read
 bool online_type(const char* title, char* text, uint32_t size, bool secret);  // changes `text`; false: they went back

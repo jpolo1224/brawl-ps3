@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <ppu-lv2.h>
 #include <unistd.h>
+#include <sys/process.h>
 #include <vector>
 
 static_assert(RAM_END == game::IMAGE_END);
@@ -328,4 +329,11 @@ extern "C" void rsx_quiet(void); extern "C" void spu_vtx_quiet(void); void dsp_q
     ps3_log("[ps3] closed %s\n", why);
     ps3_sound_quiet(); rsx_quiet(); usleep(60000);
     dsp_quiet(); spu_vtx_quiet(); _exit(0);
+}
+// The same program from its beginning, or the one that chooses when its place is not known
+[[noreturn]] void ps3_again() {
+    const char* const own = !strncmp(ps3_program, "/dev_", 5) && !access(ps3_program, F_OK) ? ps3_program : PS3_USRDIR "/EBOOT.BIN";
+    ps3_log("[ps3] again: %s\n", own); fflush(stderr);
+    ps3_sound_quiet(); rsx_quiet(); usleep(60000); dsp_quiet(); spu_vtx_quiet();
+    sysProcessExitSpawn2(own, nullptr, nullptr, nullptr, 0, 1001, SYS_PROCESS_SPAWN_STACK_SIZE_1M); _exit(0);
 }

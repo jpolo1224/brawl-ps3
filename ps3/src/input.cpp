@@ -71,7 +71,7 @@ void settingsMenu() {
         if (p.BTN_CROSS) m |= M_OK; if (p.BTN_CIRCLE) m |= M_BACK; if (p.BTN_L1) m |= M_PREV; if (p.BTN_R1) m |= M_NEXT; if (p.BTN_TRIANGLE) m |= M_MORE;
     }
     const bool was = menu_open; menu_input(m);
-    if (menu_open || was) swallow = true; else if (!m && !ends) swallow = false;  // what closed it is not the game's
+    if (menu_open || was || menu_asking) swallow = true; else if (!m && !ends) swallow = false;  // what closed it is not the game's
     if (swallow) for (Player& s : s_players) nothing(s.pad);
 }
 }
