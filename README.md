@@ -62,8 +62,6 @@ Start Project + and create an account or sign in when it asks. If you skip it, i
 
 Use a wired connection if you can.
 
-**On ARMSX3,** the internet connection is off by default. Before you start the game, hold your finger on it in your library, then go to **Settings**, **RPCN**, and turn on **Internet Connection**. In XMB mode: press Triangle on the game, then **Settings**, **Network Settings**, **Internet Connection**. You only do this once, and you don't need an RPCN account.
-
 ## Controls
 
 | Button | What it does |
