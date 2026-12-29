@@ -178,14 +178,17 @@ bool Lift::codes(const vector<CodeList>& lists) {
         const u32 v = p << 16 | (w & 0xFFFF); if (!(v & 3) && v < 0x81800000u && code(v) && text(v)) numbers.insert(v); }
     // words among the game's code that the lists' code loads or stores at an address known here
     // (what a register holds goes along with a jump further down: the other way there may have used it up)
-    for (auto& r : all) { std::map<u32, u32> reg; std::map<u32, std::map<u32, u32>> along; for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w)));
+    for (size_t e = 0; e < every.size(); e++) { const game::Range r = every[e]; const bool lists = e < all.size(); std::map<u32, u32> reg; std::map<u32, std::map<u32, u32>> along;  // behind the lists' pieces: all code, modules too, for the jumps
+      for (u32 a = r.from; a < r.to; a += 4) { const u32 w = word(a), op = w >> 26, d = w >> 21 & 31, s = w >> 16 & 31, low = u32(int32_t(int16_t(w)));
         if (auto j = along.find(a); j != along.end()) { if (a > r.from && word(a - 4) >> 26 == 18 && !(word(a - 4) & 1)) reg = j->second; else reg.insert(j->second.begin(), j->second.end()); along.erase(j); }
         if ((op == 16 || op == 18) && !(w & 3)) { const u32 t = a + (op == 16 ? low & ~3u : u32(int32_t(w << 6) >> 6 & ~3)); if (t > a && t < a + 512 && t < r.to) along[t].insert(reg.begin(), reg.end()); }
         auto of = reg.find(s);
         if (op == 15 && !s) { reg[d] = w << 16; continue; }
         if (op == 14 && s && of != reg.end()) { reg[d] = of->second + low; continue; }
         if (op == 24) { auto o = reg.find(d); if (o != reg.end()) reg[s] = o->second | (w & 0xFFFF); else reg.erase(s); continue; }
-        if (op >= 32 && op < 56) { if (of != reg.end()) { const u32 v = of->second + low; if (v < 0x81800000u && code(v)) numbers.insert(v & ~3u); if (op & 1 && op != 47) reg.erase(s); } if (op < 36 || (op >= 40 && op < 44)) reg.erase(d); continue; }
+        // a jump to an address made in more than one step (lis, ori, then ori or addi of a distance): that place is reached from elsewhere
+        if (op == 31 && ((w & 0xFC1FFFFFu) == 0x7C0903A6u || (w & 0xFC1FFFFFu) == 0x7C0803A6u)) { auto o = reg.find(d); if (o != reg.end() && !(o->second & 3) && code(o->second) && entries.insert(o->second).second) printf("reached by an address made in steps: %08X from %08X\n", o->second, a); continue; }
+        if (op >= 32 && op < 56) { if (of != reg.end()) { const u32 v = of->second + low; if (lists && v < 0x81800000u && code(v)) numbers.insert(v & ~3u); if (op & 1 && op != 47) reg.erase(s); } if (op < 36 || (op >= 40 && op < 44)) reg.erase(d); continue; }
         if (op == 18 && w & 1) { for (u32 q = 0; q < 13; q++) reg.erase(q); continue; }
         if (op == 14 || op == 7 || op == 8 || op == 12 || op == 13) reg.erase(d); else if (op == 31 || op == 20 || op == 21 || op == 23 || (op >= 25 && op < 30)) { reg.erase(d); reg.erase(s); } } }
     if (!numbers.empty()) { printf("numbers kept among the code:"); for (u32 v : numbers) printf(" %08X", v); puts(""); }
