@@ -12,7 +12,7 @@
 constexpr uint32_t packed_fixed[8] = {0, ~0u, 0x00040004u, 0x00050005u, 0x00060006u, 0x00070007u, ~0u, ~0u};  // ~0: not known everywhere
 
 // The block the game's code and ours share. It lies at the far end of the main thread's stack, in reach of r13.
-constexpr uint32_t CODE_AT = 0x10700u;        // where the game's code begins in our program (tools/link.sh looks whether it does)
+constexpr uint32_t CODE_AT = 0x10880u;        // where the game's code begins in our program (tools/link.sh looks whether it does)
 namespace ctx {
 constexpr uint32_t AT = 0x805A5200u, SIZE = 0xD00;
 constexpr int BASE = int(AT - game::R13);
