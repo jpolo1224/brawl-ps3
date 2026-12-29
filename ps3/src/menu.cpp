@@ -146,7 +146,7 @@ enum { DO_BACK = 100, DO_STANDARD };
 struct Tab { const char* name; short rows[12]; const char* note; };
 const Tab TABS[] = {
     {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, DO_STANDARD, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
-    {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "What each button is on a GameCube controller. The game's own Controls menu goes by that."}};
+    {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "Each button's name on a GameCube controller, as the game's Controls menu has it."}};
 constexpr int TAB_COUNT = sizeof TABS / sizeof *TABS;
 int s_tab, s_row;
 int rows() { int n = 0; while (TABS[s_tab].rows[n] >= 0) n++; return n; }
