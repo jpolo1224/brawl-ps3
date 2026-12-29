@@ -14,7 +14,7 @@ Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**
 - **Local multiplayer** in both games, with up to four controllers.
 - **720p widescreen,** with a 60 FPS target.
 - **A settings menu.** Press Select + Start to change the volume, buttons and vibration.
-- **Music in the start menu.** Press R1 to switch between Trophy Gallery and Rest Area (Rest Area comes with Project +).
+- **Music in the start menu.** Press R1 to switch between two songs. Trophy Gallery comes from your own disc, and Rest Area comes from your copy of Project +. No music is included in the package.
 
 Regular Brawl is offline only.
 
