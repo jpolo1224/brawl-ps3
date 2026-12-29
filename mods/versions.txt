@@ -1,0 +1,2 @@
+||Regular Brawl|The original game, offline|Super Smash Bros. Brawl|/sound/strm/X19.brstm||Trophy Gallery
+pack1.self|pack1.txt|Project +|Version 3.2.1|Project +|/Project+/pf/sound/strm/Project M/Rest Area.brstm|https://github.com/Project-Plus-Development-Team/PPlusReleases/releases/download/v3.2.1/Project%2B.v3.2.1.Wii.Lite.zip|Rest Area
