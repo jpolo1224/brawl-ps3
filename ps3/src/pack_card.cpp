@@ -61,6 +61,17 @@ FILE* pack_card_file(const char* name) {
     const size_t n = std::strlen(name); for (auto& e : s_card) if (!e.second.folder && e.first.size() >= n && !e.first.compare(e.first.size() - n, n, name)) return fopen((CARD + e.second.name).c_str(), "rb");
     return nullptr;
 }
+// Puts a file beside another one, unless it is there and the same
+bool pack_card_put(const char* beside, const char* name, const std::vector<uint8_t>& data) {
+    const uint32_t size = uint32_t(data.size());
+    const size_t n = std::strlen(beside); std::string at_;
+    for (auto& e : s_card) if (!e.second.folder && e.first.size() >= n && !e.first.compare(e.first.size() - n, n, beside)) { at_ = e.second.name.substr(0, e.second.name.rfind('/')); break; }
+    const std::string p = at_ + name, on = CARD + p; std::vector<uint8_t> is(size + 1);
+    if (FILE* f = fopen(on.c_str(), "rb")) { const bool same = fread(is.data(), 1, size + 1, f) == size && !std::memcmp(is.data(), data.data(), size); fclose(f); if (same) return true; }
+    FILE* f = fopen(on.c_str(), "wb"); if (!f) return false;
+    const bool whole = fwrite(data.data(), 1, size, f) == size; if (fclose(f) || !whole) { remove(on.c_str()); return false; }
+    s_card[key(p)] = {p, size, false}; ps3_log("[card] %s made, %u bytes\n", p.c_str(), unsigned(size)); return true;
+}
 GAME_FUNCTION(0x803EC154, CardStart) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EBFCC, CardSetUp) { c.gpr[3] = 0; return false; }
 GAME_FUNCTION(0x803EC094, CardThere) { c.gpr[3] = 1; return false; }

@@ -312,14 +312,14 @@ void paintChoice(const std::vector<Version>& all, float at, float now, float dar
         if (i < CARD_MOST && s_card[i]) put(uint32_t(CARD + i), x, y, w, h, 0, 0, CARD_W, CARD_H, c, c);
         else { round(x, y, w, h, r, mix(0x10152AFFu, TOP[i & 3], light), mix(0x0A0D1CFFu, LOW[i & 3], light)); }
         outline(x - 1, y - 1, w + 2, h + 2, r + 1, near > .5f ? WHITE : 0xE6F0FFC0u);
-        if (forOnline(all[i])) {  // on the card, at its foot
-            const char* const says = "Works online"; const float pw = wide(says, 23) + 62, py = y + h - 54;
-            round(mid - pw / 2, py, pw, 38, 19, 0x1FB45CFFu, 0x0F8A42FFu); outline(mid - pw / 2, py, pw, 38, 19, WHITE);
+        if (!all[i].here || forOnline(all[i])) {  // on the card, at its foot
+            const bool here = all[i].here; const char* const says = here ? "Works online" : "Please install"; const float pw = wide(says, 23) + 62, py = y + h - 54;
+            round(mid - pw / 2, py, pw, 38, 19, here ? 0x1FB45CFFu : 0xE08A1EFFu, here ? 0x0F8A42FFu : 0xB8620AFFu); outline(mid - pw / 2, py, pw, 38, 19, WHITE);
             round(mid - pw / 2 + 15, py + 12, 14, 14, 7, WHITE, WHITE); text(mid - pw / 2 + 38, py + 5, 23, says, WHITE);
         }
         float size = 30 + 6 * near; while (size > 20 && wide(all[i].name.c_str(), size) > WIDE + BETWEEN - 16) size -= 1;
         middle(mid, 584, size, all[i].name, faint(INK, .6f + .4f * near), faint(INK, .6f + .4f * near));
-        middle(mid, 626, 21, all[i].here ? all[i].about : "Not on this console yet", faint(INK, .5f + .3f * near), faint(INK, .5f + .3f * near));
+        middle(mid, 626, 21, all[i].here ? all[i].about : "Not installed", faint(INK, .5f + .3f * near), faint(INK, .5f + .3f * near));
     }
     if (*note) { const float w = wide(note, 24) + 60; round(640 - w / 2, 300, w, 46, 23, 0x10203CE8u, 0x10203CE8u); middle(640, 308, 24, note, WHITE, WHITE); }
     middle(640, 674, 22, online(all[size_t(at + .5f)]) ? "Left / Right: choose    Cross: play    Triangle: online account" : all.size() > 1 ? "Left / Right: choose    Cross: play" : "Cross: play", INK, INK);
@@ -361,7 +361,7 @@ void menu_choose(const std::vector<Version>& all) {
             if (dark > 0) dark -= .06f;
             if (hit & (M_LEFT | M_RIGHT)) { now = (now + (hit & M_RIGHT ? 1 : int(all.size()) - 1)) % int(all.size()); note = ""; }
             if ((hit & M_MORE) && online(all[size_t(now)])) { if (FILE* f = fopen(PS3_USRDIR "/data/account.txt", "w")) fclose(f); go = true; }  // its own program asks (ps3_main.cpp)
-            if (hit & M_OK) { if (all[size_t(now)].here) go = true; else note = "Put this pack's own files on a USB drive, plug it in and start again."; }
+            if (hit & M_OK) { if (all[size_t(now)].here) go = true; else { static std::string say; say = all[size_t(now)].name + " is not installed. Put its files on a USB drive, plug it in and start again."; note = say.c_str(); } }
             at += (float(now) - at) * .25f;
         }
         s_front.store(0, std::memory_order_release); s_choosing = false; usleep(50000); s_newest.store(-1);

@@ -20,7 +20,7 @@ if [ -f "$R/mods/versions.txt" ]; then
   done
 fi
 # what playing over the network needs (out/net/ship): the plug-in, what is different in its two lists, the certificates
-[ ! -d "$R/out/net/ship" ] || (cd "$R/out/net/ship" && for f in plugin.rel lists.bin Sys/ca.pem Sys/Rollback/gp-v29.json; do mkdir -p "$D/USRDIR/net/$(dirname "$f")"; cp "$f" "$D/USRDIR/net/$f"; done)
+[ ! -d "$R/out/net/ship" ] || (cd "$R/out/net/ship" && for f in plugin.rel lists.bin menu.bin Sys/ca.pem Sys/Rollback/gp-v29.json; do mkdir -p "$D/USRDIR/net/$(dirname "$f")"; cp "$f" "$D/USRDIR/net/$f"; done)
 part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
 { echo "btest for PlayStation 3. Source code: https://github.com/jpolo1224/btest"
   part "This port, and the renderer of mkwps3 by rooklz (GPL-3.0)" "$R/LICENSE"
@@ -30,7 +30,7 @@ part() { printf '\n\n======== %s ========\n\n' "$1"; cat "$2"; }
   part "PSL1GHT and its RSX library" "$R/ps3/gx/src/librsx/LICENSE"
   [ ! -f "$R/out/net/ship/licences.txt" ] || cat "$R/out/net/ship/licences.txt"; } > "$D/USRDIR/licenses.txt"
 # nothing from the disc may ever ship as a file
-if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|sound_spu.elf|licenses.txt|versions.txt|card[0-9].bin|pack[0-9].(self|txt)|net/(plugin.rel|lists.bin|Sys/ca.pem|Sys/Rollback/gp-v29.json))'; then echo "a file that doesn't belong in the package"; exit 1; fi
+if find "$D" -type f | sed "s|^$D/||" | grep -vxE 'ICON0.PNG|PIC1.PNG|PARAM.SFO|USRDIR/(vtx_spu.elf|sound_spu.elf|licenses.txt|versions.txt|card[0-9].bin|pack[0-9].(self|txt)|net/(plugin.rel|lists.bin|menu.bin|Sys/ca.pem|Sys/Rollback/gp-v29.json))'; then echo "a file that doesn't belong in the package"; exit 1; fi
 python3 -I "$R/tools/package.py" "$R/build/stripped.elf" "$D" "$ID" "$R/tools-local/sign" "$R/out/btest.pkg"
 python3 -I "$R/tools/package.py" read "$R/out/btest.pkg" "$R/tools-local/sign"
 md5 "$R/out/btest.pkg"

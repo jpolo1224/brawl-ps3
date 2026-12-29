@@ -12,7 +12,7 @@
 #include <vector>
 
 extern "C" void dirty_mark(uint32_t, uint32_t);
-void pack_card_start(); FILE* pack_card_file(const char* name); bool pack_net_load();
+void pack_card_start(); FILE* pack_card_file(const char* name); bool pack_net_load(); bool pack_card_put(const char* beside, const char* name, const std::vector<uint8_t>& data);
 namespace {
 constexpr uint32_t START = 0x8000192Cu, NEXT = 0x80001930u, REGISTERS = 0x80001808u, BLOCKS = REGISTERS + 0x40u;
 constexpr uint32_t LISTS = 0x80550000u, LISTS_END = 0x80580000u, LIST = 0x80566528u, SECOND = 0x80550010u, HEAD = 0x00D0C0DEu;
@@ -191,24 +191,32 @@ bool give(CpuContext& c, State& s) {
 bool s_net;
 uint32_t sum(const uint8_t* p, size_t n) { uint32_t h = 0x811C9DC5u; while (n--) h = (h ^ *p++) * 0x01000193u; return h; }
 std::vector<uint8_t> whole(FILE* f) { std::vector<uint8_t> v; if (!f) return v; fseek(f, 0, SEEK_END); v.resize(size_t(ftell(f))); fseek(f, 0, SEEK_SET); if (fread(v.data(), 1, v.size(), f) != v.size()) v.clear(); fclose(f); return v; }
-// The lists for playing over the network: the player's own two, put together anew with the little that is different (net/lists.bin)
-bool netLists() {
-    const std::vector<uint8_t> file[2] = {whole(pack_card_file("/rsbe01.gct")), whole(pack_card_file("/boost.gct"))}, d = whole(fopen(PS3_USRDIR "/net/lists.bin", "rb"));
+// What playing over the network needs is nearly what the player's own files have: it is put together anew out of two of them and
+// the little that is different (net/*.bin, two results in each)
+bool made(const char* one, const char* two, const char* from_, std::vector<uint8_t> (&to)[2]) {
+    const std::vector<uint8_t> file[2] = {whole(pack_card_file(one)), whole(pack_card_file(two))}, d = whole(fopen(from_, "rb"));
     size_t i = 4; const auto word = [&] { uint32_t v = 0; if (i + 4 <= d.size()) std::memcpy(&v, &d[i], 4); i += 4; return v; };
     if (d.size() < 32 || std::memcmp(d.data(), "LST1", 4)) return false;
     for (auto& f : file) { const uint32_t n = word(), h = word(); if (f.size() != n || sum(f.data(), n) != h) ps3_quit("the pack's files are of another version than playing over the network needs"); }
-    const struct { uint32_t to, room; } place[2] = {{LIST, LISTS_END - LIST}, {SECOND, LIST - SECOND}};
-    for (auto& p : place) {
-        const uint32_t n = word(), h = word(); uint32_t pieces = word(), have = 0; if (n > p.room) return false;
+    for (auto& t : to) {
+        const uint32_t n = word(), h = word(); uint32_t pieces = word();
         while (pieces--) {
-            const uint32_t from = word(), size = word(), at = from & 0x0FFFFFFFu, which = from >> 28; if (have + size > n) return false;
-            if (which == 2) { if (i + size > d.size()) return false; std::memcpy(ram(p.to + have), &d[i], size); i += size; }
-            else { if (which > 1 || at + size > file[which].size()) return false; std::memcpy(ram(p.to + have), &file[which][at], size); }
-            have += size;
+            const uint32_t from = word(), size = word(), at = from & 0x0FFFFFFFu, which = from >> 28; if (t.size() + size > n) return false;
+            if (which == 2) { if (i + size > d.size()) return false; t.insert(t.end(), d.begin() + long(i), d.begin() + long(i + size)); i += size; }
+            else { if (which > 1 || at + size > file[which].size()) return false; t.insert(t.end(), file[which].begin() + long(at), file[which].begin() + long(at + size)); }
         }
-        if (have != n || sum(ram(p.to), n) != h) return false;
-        ps3_log("[codes] made for the network: %u bytes at %08x\n", unsigned(n), unsigned(p.to));
+        if (t.size() != n || sum(t.data(), n) != h) return false;
     }
+    return true;
+}
+bool netLists() {
+    std::vector<uint8_t> list[2], menu[2];
+    if (!made("/rsbe01.gct", "/boost.gct", PS3_USRDIR "/net/lists.bin", list) || !made("/menu3/data.cmnu", "/menu3/data.cmnu", PS3_USRDIR "/net/menu.bin", menu)) return false;
+    if (list[0].size() > LISTS_END - LIST || list[1].size() > LIST - SECOND) return false;
+    std::memcpy(ram(LIST), list[0].data(), list[0].size()); std::memcpy(ram(SECOND), list[1].data(), list[1].size());
+    ps3_log("[codes] made for the network: %u and %u bytes, a menu of %u\n", unsigned(list[0].size()), unsigned(list[1].size()), unsigned(menu[0].size()));
+    // The game itself reads these two from the card later on, and cannot go on without them
+    if (!pack_card_put("/rsbe01.gct", "/NETBOOST.GCT", list[1]) || !pack_card_put("/menu3/data.cmnu", "/dnet.cmnu", menu[0])) ps3_quit("no room on the disk for the pack's files for the network");
     return true;
 }
 bool load(const char* name, uint32_t to, uint32_t room) {
