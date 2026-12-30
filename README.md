@@ -4,13 +4,13 @@
   <a href="https://discord.gg/RJD3N5F3x9"><b>Join our Discord</b></a> for help, news and feedback
 </p>
 
-> **This is a public beta, and it needs community testing.** If you have a PS3 that runs homebrew, please try it and [tell me how it went](https://github.com/jpolo1224/brawl-ps3/issues), good or bad.
+> Found a problem? [Tell me here](https://github.com/jpolo1224/brawl-ps3/issues) or on Discord, and add `log.txt` from the game's folder if you can.
 
 Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**. It isn't an emulator: the Wii and the PS3 both have PowerPC processors, so the game's own code runs directly on the console.
 
 > **US version only, in English only.** You need the US disc of Brawl (RSBE01), **revision 2**. This goes for both Regular Brawl and Project +. Other regions and revisions will not work. Dolphin shows both in the game's properties.
 
-## What's in the beta
+## What's in it
 
 - **Two games in one package.** Pick Regular Brawl or Project + when you start.
 - **Online play in Project +,** through [Brawl Online](https://brawlonline.net). You play against people on PS3 and PC.
