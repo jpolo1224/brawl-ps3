@@ -46,6 +46,7 @@ const GxSink* mkw_renderer_sink(void); const uint32_t* mkw_renderer_bp(void); ui
 int mkw_renderer_stats(char*, unsigned);
 uint64_t mkw_renderer_frames(void);
 void dirty_mark(uint32_t, uint32_t);
+void gx_keep_display(uint32_t, unsigned, unsigned);
 void spu_vtx_join(void);
 void rsx_ring_release(void);
 extern unsigned long long g_spu_join_ticks, g_ring_wait_ticks, g_flip_wait_ticks;
@@ -549,6 +550,7 @@ void housekeeping() {
     if (reports++ < 6 || reports % 30 == 0) { mkw_renderer_stats(text, sizeof text); ps3_log("%s\n", text); }
     report = t; shown = frames;
 }
+std::atomic<uint32_t> s_keepScreen{0};   // where the game wants the picture that was shown last
 void* thread(void*) {
     log_init();
     s_sink->start(s_sink->ctx); s_bpNow = mkw_renderer_bp();
@@ -557,6 +559,7 @@ void* thread(void*) {
     for (;;) {
         housekeeping(); if (menu_front()) continue;
         const uint64_t to = s_written.load(std::memory_order_acquire);
+        if (s_keepScreen.load(std::memory_order_relaxed)) gx_keep_display(s_keepScreen.exchange(0), 640, 480);
         size_t used = 0;
         if (to != at) {
             const size_t off = size_t(at % RING), have = size_t(to - at), first = off + have <= RING ? have : RING - off;
@@ -622,6 +625,13 @@ uint32_t causes() {
 // The game empties the processor's cache after it writes something the graphics chip will read. There is nothing to empty
 // here, but it says which memory has changed.
 static bool changed(CpuContext& c) { if (c.gpr[4]) dirty_mark(c.gpr[3], c.gpr[4]); return false; }
+// A stage's results slide the last picture of the match away in strips. The game takes it out of the display's memory for that, one
+// piece of 4 x 4 pixels after the other (r5: the piece, r26: the texture). Our pictures never go there, and its zeros are green
+GAME_FUNCTION(0x8002F188, ScreenPiece) {
+    const uint32_t to = c.gpr[26]; if (c.gpr[5] != to || !inRam(to, 640 * 480 * 4)) return false;
+    uint32_t* p = &at(to); for (unsigned i = 0; i < 640 * 480; i++) p[i] = i & 8 ? 0 : 0xFF00FF00u;  // black, in case there is no room for a copy
+    s_keepScreen.store(to, std::memory_order_seq_cst); return false;
+}
 GAME_FUNCTION(0x801D76E8, DCFlushRange) { return changed(c); }
 GAME_FUNCTION(0x801D7718, DCStoreRange) { return changed(c); }
 GAME_FUNCTION(0x801D7748, DCFlushRangeNoSync) { return changed(c); }

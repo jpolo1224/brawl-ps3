@@ -188,6 +188,7 @@ int  rsx_present_cpu(int buffer);
 
 /* CPU-side text blitter: draw status text into a framebuffer (ARGB8888),
  * then rsx_present_cpu() it. scale multiplies the 8x8 glyphs. */
+void rsx_display_picture(u32 *x, u32 *w);    /* where in the display's buffer the picture is */
 int rsx_video_screenshot(const char *path, unsigned step, unsigned which);
 void rsx_draw_char(u32 *fb, int pitch, int x, int y, u32 color, int scale, char c);
 void rsx_draw_text_scaled(u32 *fb, int pitch, int x, int y, u32 color, int scale, const char *s);

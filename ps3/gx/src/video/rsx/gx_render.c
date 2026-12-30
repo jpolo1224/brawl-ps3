@@ -1129,6 +1129,8 @@ static struct { int on, x, y, w, h, z_on, c_on, a_on; unsigned pf; u32 color, z;
 static void efb_clear_channels(gcmContextData *c, int c_on, int a_on, unsigned pf, u32 argb);
 static u32 efb_smaller(u32 n, u32 halvings) { n >>= halvings; return n ? n : 1u; }
 
+static int s_from_display;          /* this copy is of the picture that was shown last, see gx_keep_display */
+
 static void efb_copy_resolve(const BPCopy *copy, u32 pe_control)
 {
     gcmContextData *c = rsx_context();
@@ -1256,7 +1258,12 @@ has_room:
     }
     if (src_w <= 0.0f || src_h <= 0.0f)
         { e->valid = 0; return; }
-    if (s_clr.on && src_x < (float)(s_clr.x + s_clr.w) && src_x + src_w > (float)s_clr.x &&
+    if (s_from_display) {           /* the picture without the bars at its sides */
+        u32 x, w;
+        rsx_display_picture(&x, &w);
+        src_x = (float)x; src_y = 0.0f; src_w = (float)w; src_h = (float)g_rsx.out_height;
+    }
+    if (!s_from_display && s_clr.on && src_x < (float)(s_clr.x + s_clr.w) && src_x + src_w > (float)s_clr.x &&
         src_y < (float)(s_clr.y + s_clr.h) && src_y + src_h > (float)s_clr.y)
         efb_clear_now();
 
@@ -1338,6 +1345,12 @@ has_room:
         sc.offset = g_rsx.depth_offset;
         sc.pitch  = (u16)g_rsx.depth_pitch;
         sc.interp = GCM_TRANSFER_INTERPOLATOR_NEAREST;
+    }
+    if (s_from_display) {
+        sc.offset = g_rsx.offset[g_rsx.last_queued % RSX_BUFFERS];
+        sc.pitch  = (u16)g_rsx.out_pitch;
+        sc.inW    = (u16)g_rsx.out_width;
+        sc.inH    = (u16)g_rsx.out_height;
     }
     sc.inX    = rsxGetFixedUint16(src_x);
     sc.inY    = rsxGetFixedUint16(src_y);
@@ -6147,6 +6160,22 @@ static void on_efb_copy(void *ctx, const struct GXState *state,
     if (copy->clear && (g_gx_state_mask & GX_STATE_EFB_CLEAR))
         efb_copy_clear(copy, state);
     prof_exit();
+}
+
+/* The picture that was shown last, as the texture at this address: a game that
+ * reads the Wii's display memory itself finds nothing there, because pictures
+ * go straight to the PS3's screen. */
+void gx_keep_display(u32 addr, unsigned width, unsigned height)
+{
+    BPCopy c;
+    memset(&c, 0, sizeof c);
+    c.width = width; c.height = height;
+    c.dest_addr = addr & 0x1FFFFFFFu; c.dest_stride = width * 16u;
+    c.format = 6u;                      /* RGBA8 */
+    batch_flush();
+    s_from_display = 1;
+    efb_copy_resolve(&c, 0);
+    s_from_display = 0;
 }
 
 void gx_render_bind(GXBackend *backend)

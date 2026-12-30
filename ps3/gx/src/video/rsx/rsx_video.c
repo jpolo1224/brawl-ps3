@@ -1587,6 +1587,13 @@ static void fit_picture(gcmContextData *c, u32 from, u32 from_pitch, u32 sw, u32
     rsxSetTransferScaleSurface(c, &sc, &ds);
 }
 
+/* 4:3 on a wide screen: three quarters of its width, in the middle. */
+void rsx_display_picture(u32 *x, u32 *w)
+{
+    *w = ps3_four_three() && s_out_wide ? (g_rsx.out_width * 3u / 4u) & ~7u : g_rsx.out_width;
+    *x = ((g_rsx.out_width - *w) / 2u) & ~3u;
+}
+
 void rsx_efb_to_display(void)
 {
     gcmContextData *c = g_rsx_ctx;
@@ -1600,12 +1607,10 @@ void rsx_efb_to_display(void)
     g_efb_blits++;
 
     {
-        /* 4:3 on a wide screen: three quarters of its width, in the middle. */
-        const int bars = ps3_four_three() && s_out_wide;
-        const u32 w = bars ? (g_rsx.out_width * 3u / 4u) & ~7u : g_rsx.out_width;
-        const u32 x = ((g_rsx.out_width - w) / 2u) & ~3u;
+        u32 x, w;
         u32 from = g_rsx.efb_offset, h = g_rsx.height;
 
+        rsx_display_picture(&x, &w);
         rsxSetWaitForIdle(c);
         /* The Wii's copy filter mixes each line with its neighbours. Through a
          * picture with fewer lines the same comes out of the scaler. */
