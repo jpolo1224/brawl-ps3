@@ -27,7 +27,7 @@ Regular Brawl is offline only.
 - A PlayStation 3 that can run homebrew, or [ARMSX3](https://github.com/ARMSX2/ARMSX3) on Android.
 - Your own copy of Super Smash Bros. Brawl, **US version, revision 2**. The game is not included.
 - [Dolphin](https://dolphin-emu.org) on a computer, to extract the disc.
-- A USB drive formatted as FAT32, 8 GB or bigger. To copy the game and Project + in one go, 16 GB.
+- A USB drive formatted as FAT32, 8 GB or bigger. To copy the game and Project + in one go, 16 GB. No drive that big? [Use FTP](#no-usb-drive-use-ftp).
 - About 7 GB of free space on the console, or about 9 GB with Project +.
 - For Project +: an internet connection on the console, or your own download of **Project + v3.2.1, Wii Lite**, from the [Project + site](https://projectplusgame.com).
 
@@ -39,6 +39,15 @@ Regular Brawl is offline only.
 4. Plug the drive in and start the game. It copies everything to the console, so you only need the drive once.
 
 **Why not the ISO itself?** Wii discs are encrypted, and the port doesn't include Nintendo's keys. Dolphin extracts the disc for you, and you only have to do it once.
+
+### No USB drive? Use FTP
+
+1. Install `brawl-ps3.pkg` and extract the disc with Dolphin, as above.
+2. Start an FTP server on the PS3. multiMAN and webMAN both have one.
+3. From your computer, copy the `sys` and `files` folders into `/dev_hdd0/game/BTSTPS301/USRDIR/disc/`. Create the `disc` folder if it isn't there.
+4. Start the game. It checks the files once, then you can play.
+
+It's about 7 GB, so a wired connection saves a lot of time.
 
 ## Add Project +
 
