@@ -222,11 +222,36 @@ static void *tex_memalign(u32 align, u32 bytes)
  * serving its first decode forever: the attract movie rendered as a flat
  * magenta wash (the YUV->RGB TEV fed stale luma). 64 strided samples catch a
  * rewritten frame with near certainty at negligible bind cost. */
+/* A film's pictures: brightness and colour are three textures, and samples of a
+ * dark or still picture miss that one of them is new. The colours then lag
+ * behind. So the decoder says which ones it has written (from its own thread),
+ * and how often is part of what their contents are. */
+static struct { volatile u32 addr, count; } s_film[16];
+static volatile u32 s_films;
+
+void gx_film_written(u32 addr)
+{
+    static u32 next;
+    unsigned i;
+    addr &= 0x1FFFFFFFu;
+    for (i = 0; i < 16u && s_film[i].addr != addr; i++) ;
+    if (i == 16u) { i = next++ & 15u; s_film[i].addr = addr; s_films = 1; }
+    s_film[i].count++;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+}
+static u32 film_count(u32 addr)
+{
+    unsigned i;
+    if (!s_films) return 0;
+    for (i = 0; i < 16u; i++) if (s_film[i].addr == (addr & 0x1FFFFFFFu)) return s_film[i].count;
+    return 0;
+}
+
 static u32 tex_content_hash(const BPTexture *t)
 {
     u32 bytes = tex_image_bytes((GXTextureFormat)t->format, t->width, t->height);
     u32 step = bytes > 256u ? bytes / 64u : 4u;
-    u32 h = 2166136261u, off, i = 0;
+    u32 h = 2166136261u ^ film_count(t->address) * 2654435761u, off, i = 0;
     if (!bytes) return 0;
     step &= ~3u;
     if (!step) step = 4u;
@@ -351,7 +376,7 @@ static void rows_want(const TexEntry *e)
     const u32 bh = e->fmt == GX_TF_I4 || e->fmt == GX_TF_CMPR ? 8u : 4u;
     TexRows *r = &s_rows[0];
     unsigned i;
-    if (e->bytes < 32768u || tex_paletted(e->fmt) || e->height % bh || e->height / bh > TEX_ROWS ||
+    if (film_count(e->addr) || e->bytes < 32768u || tex_paletted(e->fmt) || e->height % bh || e->height / bh > TEX_ROWS ||
         rows_find(e->addr, e->width, e->height, e->fmt))
         return;
     for (i = 1; i < 12u; i++) if (!s_rows[i].n || (r->n && s_rows[i].used < r->used)) r = &s_rows[i];
@@ -389,7 +414,7 @@ static int rows_update(TexEntry *e)
     const u32 seq = dirty_seq();
     u32 i, k, x, changed = 0;
     BPTexture t;
-    if (!r || r->made != e->made || !e->pitch || !e->pixels) return 0;
+    if (!r || r->made != e->made || !e->pitch || !e->pixels || film_count(e->addr)) return 0;
     for (i = 0; i < r->n; i++) {
         differs[i] = 0;
         if (!e->stale && !dirty_since(r->addr + i * r->bytes, r->bytes, e->clean_seq)) continue;

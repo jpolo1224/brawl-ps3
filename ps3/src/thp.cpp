@@ -4,10 +4,12 @@
 #include "../thp/ps3_thp.h"
 #include <cmath>
 #include <cstring>
+#include <initializer_list>
 #ifdef THP_TEST
 #define GAME_THP extern "C"
 #else
 #include "ps3_runtime.h"
+extern "C" { void dirty_mark(uint32_t, uint32_t); void gx_film_written(uint32_t); }
 #endif
 
 namespace {
@@ -19,7 +21,7 @@ unsigned two(const uint8_t* p) { return unsigned(p[0]) << 8 | p[1]; }
 }
 
 // 0, or the number the game's own library has for what is wrong
-int thp_picture(const uint8_t* p, uint8_t* y, uint8_t* u, uint8_t* v) {
+int thp_picture(const uint8_t* p, uint8_t* y, uint8_t* u, uint8_t* v, unsigned* pixels) {
     unsigned wide = 0, high = 0, again = 0; uint8_t quant[3] = {0, 0, 0}, codes[3] = {0, 0, 0};
     if (p[0] != 0xFF || p[1] != 0xD8) return 3;
     for (p += 2;;) {
@@ -40,6 +42,7 @@ int thp_picture(const uint8_t* p, uint8_t* y, uint8_t* u, uint8_t* v) {
         } else if (kind == 0xC0) {
             high = two(q + 1); wide = two(q + 3); if (q[0] != 8 || q[5] != 3 || (wide & 15) || (high & 15)) return 10;
             for (int i = 0; i < 3; i++) { if (q[7 + 3 * i] != (i ? 0x11 : 0x22)) return 19; quant[i] = q[8 + 3 * i] & 3; }
+            if (pixels) *pixels = wide * high;
         } else if (kind == 0xDD) again = two(q);
         else if (kind == 0xDA) { for (int i = 0; i < 3; i++) codes[i] = q[2 + 2 * i] & 1; p = end; break; }
         else if (kind < 0xE0 && kind != 0xD8) return 11;
@@ -64,7 +67,10 @@ int thp_picture(const uint8_t* p, uint8_t* y, uint8_t* u, uint8_t* v) {
 #ifndef THP_TEST
 GAME_FUNCTION(0x8025C138, THPVideoDecode) {  // the picture, and where the three textures go
     const uint32_t in = c.gpr[3], y = c.gpr[4], u = c.gpr[5], v = c.gpr[6];
-    c.gpr[3] = !in ? 25 : !y || !u || !v ? 27 : uint32_t(thp_picture(ram(cached(in)), ram(cached(y)), ram(cached(u)), ram(cached(v))));
+    unsigned size = 0;
+    c.gpr[3] = !in ? 25 : !y || !u || !v ? 27 : uint32_t(thp_picture(ram(cached(in)), ram(cached(y)), ram(cached(u)), ram(cached(v)), &size));
+    // nothing else says that these are new, and all three have to be seen as new at the same time
+    if (!c.gpr[3]) { for (uint32_t t : {y, u, v}) gx_film_written(cached(t)); dirty_mark(cached(y), size); dirty_mark(cached(u), size / 4); dirty_mark(cached(v), size / 4); }
     return false;
 }
 #endif
