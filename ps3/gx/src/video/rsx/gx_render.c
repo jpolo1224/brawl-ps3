@@ -855,7 +855,7 @@ static int s_vp_cur = -1;   /* census slot the live rectangle belongs to */
 static u32 s_const_epoch;
 /* The vertex attribute layout as last bound (see the draw): which memory it
  * reads, and the frame it was bound in. */
-static u8  s_vb_loc = 0xFF;
+static u8  s_vb_loc = 0xFF, s_vb_wide;
 static u32 s_vb_epoch;
 static unsigned s_cmat_logged;
 
@@ -2224,6 +2224,17 @@ typedef struct {
 } RenderVertex;
 
 #define RENDER_VERTEX_TEXCOORDS 4
+/* Shapes with a fifth or sixth coordinate have another layout (spu_vtx_shared.h). */
+static inline u8 wide_shape(const GXCPRegs *cp) { return (cp->vcd_hi >> 8 & 0xFu) != 0; }
+/* A 16-bit float, for the corners of a wide shape (spu_vtx_shared.h). */
+static u16 half_of(f32 v)
+{
+    union { f32 f; u32 u; } x;
+    u32 a, s;
+    x.f = v; a = x.u & 0x7FFFFFFFu; s = x.u >> 16 & 0x8000u;
+    return (u16)(s | (a < 0x38800000u ? 0u : a > 0x477FDFFFu ? 0x7BFFu : (a + 0x1000u - 0x38000000u) >> 13));
+}
+
 _Static_assert(sizeof(RenderVertex) == SPU_RV_BYTES, "the SPU writes this layout");
 
 #define ATTR_POS  0
@@ -4027,6 +4038,13 @@ static int ppu_decode_vertices(const GXState *g, unsigned vat, u32 addr,
                 out[i].tex[t][0] = out[i].tex[t][1] = 0.0f;
             }
         }
+        if (wide_shape(&g->parser.cp)) {
+            u16 *h = (u16 *)out[i].tex[2];
+            for (t = 2; t < 6u; t++) {
+                *h++ = half_of(a.texcoord_count[t] >= 1 ? a.texcoord[t][0] : 0.0f);
+                *h++ = half_of(a.texcoord_count[t] >= 2 ? a.texcoord[t][1] : 0.0f);
+            }
+        }
     }
     return 0;
 }
@@ -4187,7 +4205,7 @@ static int small_format(const GXState *g, unsigned vat, u32 addr, u32 vsize)
     if (s_small.valid && s_small.cp_gen == g_cp_generation && s_small.vat == vat)
         return s_small.ok;
     s_small.valid = 1; s_small.ok = 0; s_small.cp_gen = g_cp_generation; s_small.vat = vat; s_small.n = 0;
-    if ((g->parser.cp.vcd_lo & 0x1FFu) || vtx_build_spu_job(&g->parser.cp, vat, addr, 1, 0, &job) != 0)
+    if ((g->parser.cp.vcd_lo & 0x1FFu) || wide_shape(&g->parser.cp) || vtx_build_spu_job(&g->parser.cp, vat, addr, 1, 0, &job) != 0)
         return 0;
     for (i = 0; i < job.nattrs && i < SPU_VTX_MAX_ATTRS; i++) {
         const SpuVtxAttr *t = &job.attr[i];
@@ -5280,7 +5298,7 @@ decode_done:
          * Three rows of four out of the post-matrix memory at 0x0500. */
         if (sh->xinfo->post_used && !g_xf_mirror) {   /* mirror: XFM_POST */
             unsigned n2;
-            for (n2 = 0; n2 < RENDER_VERTEX_TEXCOORDS; n2++) {
+            for (n2 = 0; n2 < GX_NUM_TEXCOORD; n2++) {
                 f32 Q[12];
                 unsigned idx, rr, cc4;
                 const u32 *praw;
@@ -5400,7 +5418,8 @@ decode_done:
          * changes between main memory and RSX local), with offsets relative
          * to zero, and give each draw its start through the vertex-data base
          * offset: one method where there were seven binds of two. */
-        if (s_vb_loc != loc || s_vb_epoch != s_const_epoch) {
+        const u8 wide = wide_shape(&g->parser.cp);
+        if (s_vb_loc != loc || s_vb_epoch != s_const_epoch || s_vb_wide != wide) {
             /* Offsets taken from the struct rather than written out, because
              * the layout has changed once already and a hand-counted offset
              * that is twelve bytes stale reads the next field as a position. */
@@ -5422,6 +5441,12 @@ decode_done:
                                          (u32)(n3 * sizeof ((RenderVertex *)0)->tex[0]),
                                          sizeof(RenderVertex), 2,
                                          GCM_VERTEX_DATA_TYPE_F32, loc);
+            for (n3 = 2; wide && n3 < 6u; n3++)
+                rsxBindVertexArrayAttrib(c, ATTR_TEX(n3), 0, (u32)offsetof(RenderVertex, tex) + 8u + n3 * 4u,
+                                         sizeof(RenderVertex), 2, 3 /* 16-bit floats */, loc);
+            for (n3 = 4; !wide && s_vb_wide && n3 < 6u; n3++)
+                rsxBindVertexArrayAttrib(c, ATTR_TEX(n3), 0, 0, 0, 0, GCM_VERTEX_DATA_TYPE_F32, loc);
+            s_vb_wide = wide;
             rsxBindVertexArrayAttrib(c, ATTR_TEX(TEV_CARRY_COORD), 0, (u32)offsetof(RenderVertex, pad),
                                      sizeof(RenderVertex), 4, GCM_VERTEX_DATA_TYPE_U8, loc);
             s_vb_loc = loc;

@@ -142,7 +142,11 @@ typedef struct {
 } SpuVtxJobSlot;                     /* 384 = 3 whole 128-byte lines */
 
 /* One RenderVertex (gx_render.c): pos f32[3], col u8[4], nrm f32[3], pad,
- * tex f32[4][2]. Sixteen words. */
+ * tex f32[4][2]. Sixteen words.
+ *
+ * A wide one, of a shape that has a fifth or sixth texture coordinate: the third
+ * to sixth are four pairs of 16-bit floats where the third and fourth are
+ * otherwise. In Brawl those are King Dedede's eyes, and nothing else but trophies. */
 #define SPU_RV_FLOATS 16
 #define SPU_RV_BYTES  64
 

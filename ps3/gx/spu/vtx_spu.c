@@ -288,10 +288,11 @@ typedef struct {
 static PlanAttr plan[SPU_VTX_MAX_ATTRS];
 static unsigned plan_n;
 static int      plan_joint;                     /* where the joint's number is, -1: none */
+static int      plan_wide;                      /* five or six texture coordinates (spu_vtx_shared.h) */
 
 static vec_uint4   vptr[CHUNK / 4u + 4u];
 static vec_uint4   sptr[CHUNK / 4u + 4u];
-static vec_uint4   idx_of[7][CHUNK / 4u + 4u];  /* position, normal, colour, four texture coordinates */
+static vec_uint4   idx_of[9][CHUNK / 4u + 4u];  /* position, normal, colour, six texture coordinates */
 static vec_uchar16 rec[CHUNK + 8u];             /* 16 bytes of each corner's record, from rec_off on */
 static uint32_t    rec_off;
 static vec_uchar16 far_copy[CHUNK + 4u];
@@ -564,7 +565,7 @@ static void plan_job(const SpuVtxJob *j)
 {
     uint32_t off = 0;
     unsigned a;
-    plan_n = 0; plan_joint = -1;
+    plan_n = 0; plan_joint = -1; plan_wide = 0;
     for (a = 0; a < j->nattrs && j->attr[a].kind != SVA_END; a++) {
         const SpuVtxAttr *at = &j->attr[a];
         PlanAttr *pa = &plan[plan_n];
@@ -574,7 +575,8 @@ static void plan_job(const SpuVtxJob *j)
             off += 1u;
             continue;
         }
-        if (kind != SVA_COL1 && kind < SVA_TEX0 + 4) {
+        if (kind != SVA_COL1 && kind < SVA_TEX0 + 6) {
+            if (kind >= SVA_TEX0 + 4) plan_wide = 1;
             pa->kind = (uint8_t)kind; pa->mode = at->mode; pa->fmt = at->fmt; pa->count = at->count;
             pa->soff = (uint16_t)off; pa->stride = at->stride; pa->attr = (uint8_t)a; pa->far = 0;
             pa->slot = (uint8_t)(kind == SVA_POS ? 0 : kind == SVA_NRM ? 1 : kind == SVA_COL0 ? 2 : 3 + kind - SVA_TEX0);
@@ -709,7 +711,7 @@ static unsigned walk_corners(PrimWalk *w, const SpuVtxJob *j, uint32_t done, int
     return at;
 }
 /* Every index of these corners; the lowest and highest of each attribute. */
-static vec_uint4 s_low[7], s_high[7];
+static vec_uint4 s_low[9], s_high[9];
 static void walk_indices(unsigned n)
 {
     unsigned a;
@@ -719,14 +721,39 @@ static void walk_indices(unsigned n)
             read_indices(idx_of[plan[a].slot], plan[a].soff, plan[a].mode, n, &s_low[plan[a].slot], &s_high[plan[a].slot]);
 }
 
+/* Coordinate `k` of the four that share the last 16 bytes of a wide shape's
+ * corners, at half precision. */
+static void halves(vec_float4 *restrict o, unsigned n, const PlanAttr *pa, unsigned k)
+{
+    const vec_uchar16 place = k_place[pa->fmt == SVF_F32 ? 2 : pa->fmt >= SVF_U16 ? 1 : 0][pa->count > 2u ? 2u : pa->count];
+    vec_uchar16 put = spu_splats((unsigned char)Z);
+    unsigned v;
+    put = spu_insert((unsigned char)2, put, k * 4u); put = spu_insert((unsigned char)3, put, k * 4u + 1u);
+    put = spu_insert((unsigned char)6, put, k * 4u + 2u); put = spu_insert((unsigned char)7, put, k * 4u + 3u);
+    for (v = 0; v < n; v++, o += 4) {
+        const vec_uchar16 q = ldu((const uint8_t *)(uintptr_t)((const uint32_t *)sptr)[v]);
+        const vec_uchar16 x = spu_shuffle(q, q, place);
+        const vec_uint4 f = pa->fmt == SVF_F32 ? (vec_uint4)x
+                          : (vec_uint4)spu_mul(pa->fmt == SVF_S16 || pa->fmt == SVF_S8 ? spu_convtf((vec_int4)x, 0) : spu_convtf((vec_uint4)x, 0), pa->scale);
+        const vec_uint4 a = spu_and(f, 0x7FFFFFFFu), sign = spu_and(spu_rlmask(f, -16), 0x8000u);
+        vec_uint4 h = spu_rlmask(spu_add(a, spu_splats(0x1000u - 0x38000000u)), -13);
+        h = spu_sel(h, spu_splats(0u), spu_cmpgt(spu_splats(0x38800000u), a));
+        h = spu_sel(h, spu_splats(0x7BFFu), spu_cmpgt(a, spu_splats(0x477FDFFFu)));
+        h = spu_or(h, sign);
+        o[0] = (vec_float4)spu_or((vec_uint4)o[0], (vec_uint4)spu_shuffle((vec_uchar16)h, (vec_uchar16)h, put));
+    }
+}
+
 static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
 {
     const unsigned eights = (n + 7u) / 8u;
     const vec_uint4 none = spu_splats(0u);
     unsigned a, have = 0;
+    if (plan_wide) fill(o + 3, n, (vec_float4)none);
     for (a = 0; a < plan_n; a++) {
         const PlanAttr *pa = &plan[a];
         find_elements(j, pa, n);
+        if (plan_wide && pa->slot >= 5u) { halves(o + 3, n, pa, pa->slot - 5u); continue; }
         switch (pa->slot) {
         case 0: convert_attr(o, eights, pa, k_white_w, 0, 0); break;
         case 1: convert_attr(o + 1, eights, pa, none, 0, 0); break;
@@ -743,7 +770,7 @@ static void do_corners(const SpuVtxJob *j, vec_float4 *o, unsigned n)
     if (!(have & 1u)) fill(o, n, (vec_float4)k_white_w);
     if (!(have & 2u)) fill(o + 1, n, ((vec_float4){0.0f, 0.0f, 1.0f, 0.0f}));
     if (!(have & 24u)) fill(o + 2, n, (vec_float4)none);
-    if (!(have & 96u)) fill(o + 3, n, (vec_float4)none);
+    if (!(have & 96u) && !plan_wide) fill(o + 3, n, (vec_float4)none);
     if (plan_joint >= 0) skin(o, n, (have & 2u) != 0);
 }
 
@@ -762,7 +789,7 @@ static void run_job(const SpuVtxJob *j)
     if (j->skin_ea)
         dma_get(skin_buf, j->skin_ea, SPU_SKIN_BYTES, TAG_IN);
     plan_job(j);
-    for (a = 0; a < 7u; a++) { s_low[a] = spu_splats(0xFFFFFFFFu); s_high[a] = spu_splats(0u); }
+    for (a = 0; a < 9u; a++) { s_low[a] = spu_splats(0xFFFFFFFFu); s_high[a] = spu_splats(0u); }
     for (a = 0; a < 96u; a += 16u) *(vec_uchar16 *)(skin_ok + a) = spu_splats((unsigned char)0);
 
     /* The indices live in the vertex stream, so that has to land first. Which
