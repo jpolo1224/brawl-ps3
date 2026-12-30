@@ -80,10 +80,11 @@ void* watch(void*) {
     for (unsigned s = 1;; s++) { sleep(1); if (s == 3 || s == 8 || s == 20 || s == 40 || s % 60 == 0) kernel_status(); }
 }
 void say_free(const char* when) { unsigned system, own; ps3_free_memory(&system, &own); ps3_log("[ps3] %s: %u KB of memory not taken, %u KB free in what was\n", when, system, own); }
+volatile bool s_returned;  // the game's thread came to its own end
 void* run(void*) {
     ps3_presence(nullptr, 0, 0);
     ps3_start_runtime(); say_free("at the start");
-    if (!ps3_map_memory()) return nullptr;
+    if (!ps3_map_memory()) { s_returned = true; return nullptr; }
     say_free("with the game's memory");
     if (!import_files()) ps3_quit("no game to play");
     std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
@@ -101,6 +102,7 @@ void* run(void*) {
     ps3_log("[ps3] entering the game\n");
     ps3_call_game(game::ENTRY, &cpu);
     ps3_log("[ps3] the game returned\n");
+    s_returned = true;
     return nullptr;
 }
 }
@@ -149,5 +151,7 @@ int main(int argc, char** argv) {
     pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
     pthread_t t; if (pthread_create(&t, &a, run, nullptr)) ps3_fatal("cannot start the game's thread");
     pthread_join(t, nullptr);
-    return 0;
+    // A PS3 ends only the thread that did something it may not, and the picture would stay black: say where, and close
+    if (!s_returned) { ps3_log("[ps3] the game's thread was ended by the console\n"); kernel_status(); }
+    ps3_quit(s_returned ? "as the game returned" : "as the game had stopped");
 }

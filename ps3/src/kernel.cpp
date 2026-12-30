@@ -133,6 +133,15 @@ bool kernel_waiting(CpuContext& c) {
     take(c, c.pc);
     return true;
 }
+// A race in the game itself: at every picture it asks "is the sound set up?" and then "is it loaded?", and after a yes to
+// the second it never asks the first again. The thread that does both says so within a few instructions: when it comes in
+// between the two questions the first screen waits for good. What is loaded is set up, so here the second answers both.
+GAME_FUNCTION(0x800798A0, SoundIsLoaded) {
+    constexpr uint32_t SOUND = 0x805A01D0u, IS_SET_UP = 1774;
+    const uint8_t is = at<uint8_t>(c.gpr[3] + 857); const uint32_t sound = at(SOUND);
+    if (is && inRam(sound, IS_SET_UP + 1)) at<uint8_t>(sound + IS_SET_UP) = 1;
+    c.gpr[3] = is; return false;
+}
 uint64_t kernel_idle() { return s_idle; }
 void kernel_status() {
     ps3_log("[os] %s s: %llu interrupts, %llu alarms, %llu threads entered; interrupts %s, causes %08x\n", ps3_seconds(), (unsigned long long)s_taken[0], (unsigned long long)s_taken[1], (unsigned long long)s_switches, at(MSR) & 0x8000u ? "on" : "off", unsigned(hw_causes()));
