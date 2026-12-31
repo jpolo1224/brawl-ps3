@@ -349,6 +349,11 @@ bool menu_ask_account(const char* question) {
         [](msgButton b, void*) { s_wanted = b == MSG_DIALOG_BTN_YES; menu_asking = false; }, nullptr, nullptr);
     if (e) { menu_asking = false; ps3_log("[net] no window for the account: %x\n", unsigned(e)); } return !e;
 }
+bool menu_tell(const char* text) {
+    if (menu_asking) return false;
+    menu_asking = true; const s32 e = msgDialogOpen2(msgType(MSG_DIALOG_NORMAL | MSG_DIALOG_BTN_TYPE_OK), text, [](msgButton, void*) { menu_asking = false; }, nullptr, nullptr);
+    if (e) { menu_asking = false; ps3_log("[ps3] no window: %x\n", unsigned(e)); } return !e;
+}
 bool menu_account_wanted() { return s_wanted; }
 extern "C" void rsx_wait_idle(void);
 bool menu_front() {

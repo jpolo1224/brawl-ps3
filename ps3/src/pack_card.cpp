@@ -3,7 +3,9 @@
 // not tell large letters from small ones, a PS3's disk does: so every name is looked up in a list made at the start, which
 // also answers at once what is not there, and the game asks that for every file it opens.
 #include "ps3_runtime.h"
+#include "menu.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <dirent.h>
 #include <map>
@@ -53,8 +55,8 @@ int32_t search(uint32_t dta) {
 bool like(const char* n, const char* m) { for (; *m; m++, n++) { if (*m == '*') { while (*m == '*') m++; if (!*m) return true; for (; *n; n++) if (like(n, m)) return true; return false; } if (!*n || (*m != '?' && *m != *n)) return false; } return !*n; }
 }
 void pack_card_start() {
-    const uint64_t t = ticks(); look(""); unsigned files = 0; for (auto& e : s_card) files += !e.second.folder;
-    ps3_log("[card] %u files, listed in %.2f s\n", files, double(ticks() - t) / double(TICKS));
+    const uint64_t t = ticks(); look(""); unsigned files = 0; uint64_t bytes = 0; for (auto& e : s_card) if (!e.second.folder) files++, bytes += e.second.size;
+    ps3_log("[card] %u files, %llu bytes, listed in %.2f s\n", files, (unsigned long long)bytes, double(ticks() - t) / double(TICKS));
 }
 // A file by the end of its name, wherever on the card
 FILE* pack_card_file(const char* name) {
@@ -98,10 +100,37 @@ GAME_FUNCTION(0x803EBE8C, CardClose) {
     if (o->writes) { fseek(o->f, 0, SEEK_END); s_card[o->key].size = uint32_t(ftell(o->f)); }
     fclose(o->f); *o = {}; c.gpr[3] = 0; return false;
 }
+// debug/broken.txt: a file of this name stops being readable in its middle, and with a 1 behind the name only once: for tests
+size_t readsUp(Open& o, void* to, size_t n) {
+    static int asks = -1; static char name[128]; static int times; if (asks < 0) { asks = 0; times = 1 << 30; if (FILE* f = fopen(PS3_USRDIR "/debug/broken.txt", "r")) { asks = fscanf(f, "%127s %d", name, &times) >= 1; fclose(f); } }
+    if (asks && times > 0 && o.key.size() >= std::strlen(name) && !o.key.compare(o.key.size() - std::strlen(name), std::string::npos, name)) {
+        const long half = long(s_card[o.key].size / 2), from = ftell(o.f); if (from + long(n) > half) { times--; return from < half ? fread(to, 1, size_t(half - from), o.f) : 0; }
+    }
+    return fread(to, 1, n, o.f);
+}
+// A read that ended early. The end of the file is no fault; before it the disk could not read on: the file is opened anew and
+// read from there, four times. Without the rest the game mostly falls over, so whoever plays is told which file it is.
+size_t again(Open& o, void* to, size_t n, size_t got) {
+    int e = errno; const Entry& in = s_card[o.key]; const long from = ftell(o.f) - long(got); const size_t whole = from < 0 || uint32_t(from) >= in.size ? 0 : std::min<size_t>(n, in.size - uint32_t(from));
+    if (from >= 0 && got >= whole) { static unsigned said; if (got < n && said++ < 20) ps3_log("[card] %s ends at %u: %u asked for at %ld, %u there\n", in.name.c_str(), unsigned(in.size), unsigned(n), from, unsigned(got)); return got; }
+    if (from < 0) { ps3_log("[card] %s: lost its place, error %d\n", in.name.c_str(), e); return got; }
+    const size_t first = got; unsigned tries = 0;
+    while (got < whole && tries < 4) {
+        tries++; usleep(100000 * tries); FILE* f = fopen((CARD + in.name).c_str(), "rb"); if (!f) { e = errno; continue; }
+        setvbuf(f, nullptr, _IONBF, 0); fclose(o.f); o.f = f; if (fseek(f, from + long(got), SEEK_SET)) { e = errno; continue; }
+        while (got < whole) { errno = 0; const size_t k = readsUp(o, static_cast<uint8_t*>(to) + got, std::min<size_t>(whole - got, 65536)); if (!k) { e = errno; break; } got += k; }
+    }
+    ps3_log("[card] %s, %u bytes: at %ld wanted %u, came %u, after %u more tries %u, error %d\n", in.name.c_str(), unsigned(in.size), from, unsigned(whole), unsigned(first), tries, unsigned(got), e);
+    static bool told; if (got < whole && !told) {
+        told = true; const std::string says = "This Project + file is damaged or cannot be read:\n\n" + in.name + "\n\nPlease copy Project + to your PS3 again. The game may close now.";
+        if (menu_tell(says.c_str())) for (int i = 0; i < 600 && menu_asking; i++) usleep(100000);   // a minute at the most
+    }
+    return got;
+}
 GAME_FUNCTION(0x803EBEE4, CardRead) {
     const uint32_t to = c.gpr[3], size = c.gpr[4], count = c.gpr[5]; Open* o = open_(c.gpr[6]); const uint64_t n = uint64_t(size) * count; c.gpr[3] = 0;
     if (!o || !n || n > 0x4000000u || !inRam(to, uint32_t(n))) { if (n) { s_error = 9; ps3_log("[card] a read that cannot be: %08x, %u times %u\n", unsigned(to), unsigned(size), unsigned(count)); } return false; }
-    const uint64_t t = ticks(); const size_t got = fread(ram(to), 1, size_t(n), o->f); dirty_mark(to, uint32_t(got)); pack_was_read(to, uint32_t(got)); pad_file_came(to, uint32_t(got));
+    const uint64_t t = ticks(); size_t got = readsUp(*o, ram(to), size_t(n)); if (got < n && !o->writes) got = again(*o, ram(to), size_t(n), got); dirty_mark(to, uint32_t(got)); pack_was_read(to, uint32_t(got)); pad_file_came(to, uint32_t(got));
     const uint64_t took = ticks() - t; s_time += took; s_bytes += got; if (++s_reads % 500 == 0) ps3_log("[card] %u reads, %llu KB, %.2f ms each\n", s_reads, (unsigned long long)(s_bytes >> 10), double(s_time) / s_reads / 79800.0);
     c.gpr[3] = uint32_t(got / size); return false;
 }
