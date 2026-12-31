@@ -30,6 +30,7 @@ int main(int c, char** v) {
     if (c > 3) { int n = 0; for (uint32_t a : game::FAST) l.fast[a] = n++; }
     if (c > 3 && !getenv("LIFT_NO_HOOKS")) { int n = 0; for (uint32_t a : game::HOOKS) { l.hooks[a] = n++; l.entries.insert(a); } for (auto& to : game::HOOK_TO) for (uint32_t a : to) if (a) l.entries.insert(a); n = 0; for (uint32_t a : game::BIG) { l.big[a] = n++; l.entries.insert(a); } n = 0; for (uint32_t a : game::LOOPS) { l.loops[a] = n++; l.entries.insert(a); } for (auto& to : game::LOOP_TO) for (uint32_t a : to) l.entries.insert(a); }
     for (uint32_t a : game::WAITS) { l.waits[a] = int(hle.size()); hle.push_back(a); }
+    l.waits[game::MAKE_JPEG] = int(hle.size()); hle.push_back(game::MAKE_JPEG);
     if (l.asks.to) for (uint32_t a : game::STOPS) { l.waits[a] = int(hle.size()); hle.push_back(a); }
     printf("%zu places for functions of ours, %zu not in the code\n", hle.size(), notours.size());
     std::set<uint32_t> ours{game::ENTRY}, inside;

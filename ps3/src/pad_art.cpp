@@ -73,6 +73,7 @@ bool sheet(const uint32_t* was, uint32_t* out) {
         const uint32_t x0 = p.x ? p.x - 1u : 0, x1 = std::min<uint32_t>(p.x + p.w + 1u, SW);
         for (uint32_t y = (p.y - 1u) * F; y < std::min<uint32_t>(p.y + p.h + 1u, SH) * F; y++) std::memset(to + y * SW * F + x0 * F, 0, (x1 - x0) * F * 4);
         Art has[2]; int n = 0; if (p.act < 0) has[n++] = ART_STICK; else for (auto& b : BUTTONS) if (n < 2 && set[b.id] == p.act) has[n++] = b.art;
+        if (!n && p.act == ACT_L) for (auto& b : BUTTONS) if (n < 2 && set[b.id] == ACT_WALK) has[n++] = b.art;  // which ends a match in its place (input.cpp)
         const float x = p.x * F, y = p.y * F, w = p.w * F, h = p.h * F;
         if (n == 2 && p.w > 2 * p.h) { put(to, has[0], x, y, w / 2 - 2, h); put(to, has[1], x + w / 2 + 2, y, w / 2 - 2, h); } else if (n) put(to, has[0], x, y, w, h);
     }

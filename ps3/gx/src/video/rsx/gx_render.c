@@ -6231,6 +6231,73 @@ void gx_keep_display(u32 addr, unsigned width, unsigned height)
     s_from_display = 0;
 }
 
+/* A copy of the screen into the game's memory, as the Wii would have written it, for a
+ * title that reads one itself: GX_TF_RGB565 (4) or GX_TF_RGBA8 (6), in tiles of 4x4. The
+ * copies stay in graphics memory otherwise, which the PPU reads slowly: the RSX first
+ * makes one of the size that is asked for. */
+int gx_render_copy_to_game(u32 addr, u32 w, u32 h, u32 fmt, u8 *to)
+{
+    gcmContextData *c = rsx_context();
+    static u32 row[4][1024] __attribute__((aligned(16)));
+    EfbCopyTarget *e = NULL;
+    EfbSurface *sf;
+    const u8 *from;
+    void *small = NULL;
+    u32 pitch, off, x, y, i, k, sx, sy, sw, sh;
+    for (i = 0; i < EFB_COPY_TARGETS && !e; i++) {
+        EfbCopyTarget *q = efb_copy_entry(i);
+        if (q && q->valid && q->addr == (addr & 0x1FFFFFFFu)) e = q;
+    }
+    if (!c || !g_rsx.inited || !e || e->width < w || e->height < h || w > 1024u) return 0;
+    sf = &s_efb_surf[efb_copy_index(e)];
+    if (!sf->mem || sf->serial != e->serial) return 0;
+    batch_flush();
+    from = (const u8 *)sf->mem; pitch = sf->pitch;
+    sw = sf->width * w / e->width; sh = sf->height * h / e->height;
+    if (sw != w || sh != h) {
+        const u32 p = (w * 4u + 63u) & ~63u;
+        small = tex_memalign(128, p * h);
+        if (small && rsxAddressToOffset(small, &off) == 0) {
+            gcmTransferScale sc;
+            gcmTransferSurface ds;
+            memset(&sc, 0, sizeof sc);
+            memset(&ds, 0, sizeof ds);
+            ds.format = GCM_TRANSFER_SURFACE_FORMAT_A8R8G8B8; ds.pitch = (u16)p; ds.offset = off;
+            sc.conversion = GCM_TRANSFER_CONVERSION_TRUNCATE; sc.format = GCM_TRANSFER_SCALE_FORMAT_A8R8G8B8; sc.operation = GCM_TRANSFER_OPERATION_SRCCOPY;
+            sc.clipW = sc.outW = (u16)w; sc.clipH = sc.outH = (u16)h;
+            sc.ratioX = rsxGetFixedSint32((float)sw / (float)w); sc.ratioY = rsxGetFixedSint32((float)sh / (float)h);
+            sc.inW = (u16)(sf->width & ~1u); sc.inH = (u16)sf->height; sc.pitch = (u16)pitch;
+            sc.origin = GCM_TRANSFER_ORIGIN_CORNER; sc.interp = GCM_TRANSFER_INTERPOLATOR_LINEAR; sc.offset = sf->offset;
+            rsxSetWaitForIdle(c);
+            rsxSetTransferScaleMode(c, GCM_TRANSFER_LOCAL_TO_LOCAL, GCM_TRANSFER_SURFACE);
+            rsxSetTransferScaleSurface(c, &sc, &ds);
+            from = (const u8 *)small; pitch = p; sw = w; sh = h;
+        } else if (small) { rsxFree(small); small = NULL; }
+    }
+    rsx_wait_idle();
+    for (y = 0; y < h; y += 4) {
+        for (i = 0; i < 4u; i++) {
+            const u32 at = y + i < h ? y + i : h - 1u;
+            sy = at * sh / h;
+            if (sw == w) for (x = 0; x < w; x += 2) *(u64 *)&row[i][x] = *(const volatile u64 *)(from + sy * pitch + x * 4u);
+            else for (x = 0; x < w; x++) { sx = x * sw / w; row[i][x] = ((const u32 *)(from + sy * pitch))[sx]; }
+        }
+        for (x = 0; x < w; x += 4) {
+            u16 *t = (u16 *)to;
+            for (i = 0; i < 4u; i++)
+                for (k = 0; k < 4u; k++) {
+                    u32 v = row[i][x + k < w ? x + k : w - 1u];
+                    if (!e->efb_alpha) v |= 0xFF000000u;
+                    if (fmt == 6u) { t[i * 4u + k] = (u16)(v >> 16); t[16u + i * 4u + k] = (u16)v; }
+                    else t[i * 4u + k] = (u16)((v >> 8 & 0xF800u) | (v >> 5 & 0x07E0u) | (v >> 3 & 0x1Fu));
+                }
+            to += fmt == 6u ? 64 : 32;
+        }
+    }
+    if (small) rsxFree(small);
+    return 1;
+}
+
 void gx_render_bind(GXBackend *backend)
 {
     extern void (*g_rsx_batch_flush)(void);

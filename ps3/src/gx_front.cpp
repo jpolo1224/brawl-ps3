@@ -21,6 +21,7 @@ uint32_t hw_blocks_lost();                // hw.cpp
 void dsp_status(); uint64_t kernel_idle(), dsp_frames(), dsp_ticks(), ps3_fed_ticks(), ps3_feeds();
 void ps3_free_memory(unsigned* system, unsigned* own);
 extern "C" unsigned gx_copies_kb(unsigned* count);
+extern "C" int gx_render_copy_to_game(uint32_t address, uint32_t w, uint32_t h, uint32_t format, uint8_t* to);
 extern "C" int g_pixel_report, g_job_record, g_kept_forget; extern "C" uint32_t g_narrow_pictures, g_narrow_changes; extern "C" volatile int rsx_hold_flips; extern "C" volatile uint32_t g_flips_lost; extern "C" uint64_t g_rsx_behind_ticks; extern "C" uint32_t g_rsx_behind_count, g_rsx_behind_long;
 extern "C" {
 void spu_vtx_health(uint32_t* left_out, uint32_t* first4, uint32_t* one_by_one, uint32_t* odd);
@@ -550,6 +551,7 @@ void housekeeping() {
     if (reports++ < 6 || reports % 30 == 0) { mkw_renderer_stats(text, sizeof text); ps3_log("%s\n", text); }
     report = t; shown = frames;
 }
+struct { std::atomic<uint32_t> address{0}; uint32_t w = 0, h = 0, format = 0; int done = 0; } s_fetch;  // a picture the game itself wants to read
 std::atomic<uint32_t> s_keepScreen{0};   // where the game wants the picture that was shown last
 void* thread(void*) {
     log_init();
@@ -575,6 +577,8 @@ void* thread(void*) {
             at += used; s_read.store(at, std::memory_order_release);
         }
         if (!used && s_later) { showNow(); continue; }
+        if (const uint32_t a = used ? 0 : s_fetch.address.load(std::memory_order_acquire)) {
+            s_fetch.done = gx_render_copy_to_game(a, s_fetch.w, s_fetch.h, s_fetch.format, ram(a)); s_fetch.address.store(0, std::memory_order_release); continue; }
         if (!used) { const uint64_t t = ticks(); rsx_ring_release(); s_work.wait(2000, [&] { return s_written.load(std::memory_order_acquire) == to; }); s_idle += ticks() - t; }
     }
 }
@@ -591,6 +595,12 @@ void start() {
     pthread_t t; if (pthread_create(&t, &a, thread, nullptr)) ps3_fatal("cannot start the graphics thread");
 }
 void feed(const uint8_t* p, uint32_t n) { if (linked()) toRing(p, n); else toList(p, n); }
+void fetch(uint32_t a, uint32_t w, uint32_t h, uint32_t format) {
+    if (!s_up || !w || !h || w > 1024 || h > 1024 || (format != 4 && format != 6) || !inRam(cached(a), w * h * (format == 6 ? 4 : 2))) return;
+    const uint64_t t = ticks(); flush(); s_fetch.w = w; s_fetch.h = h; s_fetch.format = format; s_fetch.address.store(cached(a), std::memory_order_release); s_work.ring();
+    while (s_fetch.address.load(std::memory_order_acquire)) { usleep(300); if (ticks() - t > TICKS * 3) { ps3_log("[gx] no answer for a picture at %08x\n", unsigned(a)); return; } }
+    ps3_log("[gx] a picture for the game's own reading: %08x, %ux%u, format %u: %s, %.1f ms\n", unsigned(a), unsigned(w), unsigned(h), unsigned(format), s_fetch.done ? "written" : "none there", double(ticks() - t) / 79800.0);
+}
 void flush() { if (!s_up) return; ps3_drain_fifo(); if (s_rung != s_written.load(std::memory_order_relaxed)) publish(); }
 bool owns(uint32_t a) { const uint32_t o = a & 0x01FFFFFFu; return o < 0x80 || (o >= 0x1000 && o < 0x1100) || (o >= PI_BASE && o < 0x3018); }
 uint32_t read(uint32_t a, uint32_t size) {
@@ -636,3 +646,7 @@ GAME_FUNCTION(0x801D76E8, DCFlushRange) { return changed(c); }
 GAME_FUNCTION(0x801D7718, DCStoreRange) { return changed(c); }
 GAME_FUNCTION(0x801D7748, DCFlushRangeNoSync) { return changed(c); }
 GAME_FUNCTION(0x801D7774, DCStoreRangeNoSync) { return changed(c); }
+// The game makes a JPEG of a picture of its screen (a snapshot, the picture of a replay or a stage): it reads that from its
+// memory, and ours is with the graphics chip
+static bool make_jpeg(CpuContext& c) { gx::fetch(c.gpr[4], c.gpr[5], c.gpr[6], c.gpr[7]); c.pc = host_place(c.pc) + game::WAIT_SKIP; return true; }
+static NativeFunction s_makeJpeg(game::MAKE_JPEG, make_jpeg, "MakeJpeg");

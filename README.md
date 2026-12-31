@@ -15,7 +15,7 @@ Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**
 - **Two games in one package.** Pick Regular Brawl or Project + when you start.
 - **Online play in Project +,** through [Brawl Online](https://brawlonline.net). You play against people on PS3 and PC.
 - **Your account on the PS3.** Create one or sign in on the console, no computer needed.
-- **Local multiplayer** in both games, with up to four controllers.
+- **Local multiplayer** in both games, with up to four controllers. The first one that presses a button is player 1, the next one player 2, and so on.
 - **720p widescreen,** with a 60 FPS target.
 - **A settings menu.** Press Select + Start to change the volume, buttons and vibration.
 - **Music in the start menu.** Press R1 to switch between two songs. Trophy Gallery comes from your own disc, and Rest Area comes from your copy of Project +. No music is included in the package.

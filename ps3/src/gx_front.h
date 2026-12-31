@@ -4,6 +4,7 @@ void ps3_drain_fifo();
 namespace gx {
 void start();                                 // after the game's memory is there
 void feed(const uint8_t* bytes, uint32_t n);  // graphics commands from the game
+void fetch(uint32_t address, uint32_t w, uint32_t h, uint32_t format);  // the game is about to read a picture of its screen from its memory: writes it there
 void flush();
 bool owns(uint32_t address);                  // registers of the graphics hardware
 uint32_t read(uint32_t address, uint32_t size);
