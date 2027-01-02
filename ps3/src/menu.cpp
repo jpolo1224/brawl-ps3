@@ -33,14 +33,14 @@ extern "C" void gx_overlay_end(void);
 // ---- the settings
 #define FILE_AT PS3_USRDIR "/settings.txt"
 namespace {
-const char *const OFF_ON[] = {"Off", "On"}, *const ACTS[] = {"Nothing", "A (attack)", "B (special)", "X (jump)", "Y (jump)", "Z (grab)", "L (shield)", "R (shield)", "Walk, with the D-pad"}, *const MOVES[] = {"Left stick", "D-pad", "D-pad, swapped"};
+const char *const OFF_ON[] = {"Off", "On"}, *const ACTS[] = {"Nothing", "A (attack)", "B (special)", "X (jump)", "Y (jump)", "Z (grab)", "L (shield)", "R (shield)", "Walk, with the D-pad"}, *const MOVES[] = {"Left stick", "D-pad", "D-pad, swapped"}, *const WHO[] = {"Everyone", "Player 1", "Player 2", "Player 3", "Player 4"};
 struct Setting { const char *key, *name; int low, high, step, standard; const char* const* names; };
 const Setting SETTINGS[S_COUNT] = {
     {"volume", "Volume", 0, 100, 5, 100, nullptr},
     {"cross", "Cross", 0, 8, 1, ACT_A, ACTS}, {"circle", "Circle", 0, 8, 1, ACT_B, ACTS}, {"square", "Square", 0, 8, 1, ACT_X, ACTS}, {"triangle", "Triangle", 0, 8, 1, ACT_Y, ACTS},
     {"l1", "L1", 0, 8, 1, ACT_Z, ACTS}, {"r1", "R1", 0, 8, 1, ACT_Z, ACTS}, {"l2", "L2", 0, 8, 1, ACT_L, ACTS}, {"r2", "R2", 0, 8, 1, ACT_R, ACTS},
     {"dead_zone", "Stick dead zone", 5, 50, 1, 14, nullptr},
-    {"vibration", "Vibration", 0, 1, 1, 1, OFF_ON}, {"vibration_strength", "Vibration strength", 10, 100, 10, 100, nullptr}, {"move_with", "Move with", 0, 2, 1, 0, MOVES},
+    {"vibration", "Vibration", 0, 1, 1, 1, OFF_ON}, {"vibration_strength", "Vibration strength", 10, 100, 10, 100, nullptr}, {"move_with", "Move with", 0, 2, 1, 0, MOVES}, {"dpad_player", "D-pad player", 0, 4, 1, 0, WHO},
     {"unlock_everything", "Unlock everything", 0, 1, 1, 0, OFF_ON}};
 // Without A and B nobody gets through the menus: they always stay on a button
 const int NEEDED[] = {ACT_A, ACT_B};
@@ -146,7 +146,7 @@ void pictures() {  // ours: four bits a dot, in tiles of 8 x 8
 enum { DO_BACK = 100, DO_STANDARD, DO_LEAVE };
 struct Tab { const char* name; short rows[12]; const char* note; };
 Tab TABS[] = {
-    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, S_UNLOCK, DO_STANDARD, DO_LEAVE, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
+    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, S_MOVE_WHO, S_UNLOCK, DO_STANDARD, DO_LEAVE, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
     {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "Each button's name on a GameCube controller, as the game's Controls menu has it."}};
 constexpr int TAB_COUNT = sizeof TABS / sizeof *TABS;
 int s_tab, s_row; bool s_sure, s_several; volatile bool s_leave;  // leaving for the menu with the versions is asked twice
@@ -183,7 +183,7 @@ void paint() {
             round(740 + 240 * part - 11, my - 11, 22, 22, 11, BLUE, BLUE); round(740 + 240 * part - 8, my - 8, 16, 16, 8, WHITE, 0xD8E8FFFFu);
         }
     }
-    if (const char* note = TABS[s_tab].rows[s_row] == S_UNLOCK ? "Fighters, stages, music and modes. What you unlock yourself still counts." : TABS[s_tab].note) text(196, y + 6, 23, note, 0xE8FFFFFFu);
+    if (const char* note = TABS[s_tab].rows[s_row] == S_UNLOCK ? "Fighters, stages, music and modes. What you unlock yourself still counts." : TABS[s_tab].rows[s_row] == S_MOVE_WHO ? "Who moves with the D-pad, if it is on. The others keep the left stick." : TABS[s_tab].note) text(196, y + 6, 23, note, 0xE8FFFFFFu);
     const char* const keys = "Cross: choose    Circle: back    Left / Right: change"; text(640 - wide(keys, 22) / 2, 618, 22, keys, WHITE);
     s_newest.store(k, std::memory_order_release);
 }

@@ -26,9 +26,9 @@ bool does(const padData& p, int act) {  // is one of the buttons held that do th
 }
 bool any(int act) { for (int b : {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2}) if (set[b] == act) return true; return false; }
 // Moving with the D-pad: it pushes the left stick all the way, or half way while a button is held that is set to Walk, and the
-// stick is nothing (it may be broken) or the D-pad
-void directions(padData& p) {
-    if (!set[S_MOVE] || p.len <= 0) return;
+// stick is nothing (it may be broken) or the D-pad. For everyone, or for the one player who is set
+void directions(padData& p, int player) {
+    if (!set[S_MOVE] || (set[S_MOVE_WHO] && set[S_MOVE_WHO] != player + 1) || p.len <= 0) return;
     const int x = int(p.ANA_L_H & 255) - 128, y = int(p.ANA_L_V & 255) - 128, right = !!p.BTN_RIGHT - !!p.BTN_LEFT, down = !!p.BTN_DOWN - !!p.BTN_UP;
     const int far = (right && down ? 90 : 127) * (does(p, ACT_WALK) ? 55 : 100) / 100;
     p.ANA_L_H = unsigned(128 + right * far); p.ANA_L_V = unsigned(127 + down * far); const bool swapped = set[S_MOVE] == 2;
@@ -106,9 +106,9 @@ void input_field() {
             if (s.was && s.had >= 0 && s.shaking && on[s.had]) { padActParam a; std::memset(&a, 0, sizeof a); ioPadSetActDirect(s.had, &a); }
             s.was = s.here; s.had = s.port; s.shaking = false; ps3_log("[pad] player %d: controller %d %s\n", n + 1, s.port + 1, s.here ? "here" : "gone");
         }
-        if (played(s.script, "pad", n, s.pad)) { directions(s.pad); continue; }
+        if (played(s.script, "pad", n, s.pad)) { directions(s.pad, n); continue; }
         if (s.here) s.pad = s_ports[s.port].now; else { std::memset(&s.pad, 0, sizeof s.pad); s.pad.len = 0; }
-        if (s_taken) nothing(s.pad); directions(s.pad);
+        if (s_taken) nothing(s.pad); directions(s.pad, n);
     }
     settingsMenu();
     for (Player& s : s_players) if (s.here && s.shaking != (s.motor && !s_taken && !menu_open && set[S_RUMBLE])) {
