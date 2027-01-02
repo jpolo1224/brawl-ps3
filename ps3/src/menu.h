@@ -13,6 +13,7 @@ extern volatile bool menu_asking;   // a window of the system's has a question: 
 bool menu_tell(const char* text);                      // the same with an OK button only
 bool menu_ask_account(const char* question);            // puts it up; the answer comes later
 bool menu_account_wanted();          // it was yes
+bool menu_leave_wanted();            // the player wants to choose another version: its program is started (frames.cpp)
 void menu_input(unsigned held);  // once a refresh, by the thread that reads the controller; it also draws the menu up
 void menu_play();                // by the graphics thread, before a finished picture is copied out
 

@@ -142,13 +142,14 @@ void pictures() {  // ours: four bits a dot, in tiles of 8 x 8
     ourLetters();
 }
 
-enum { DO_BACK = 100, DO_STANDARD };
+enum { DO_BACK = 100, DO_STANDARD, DO_LEAVE };
 struct Tab { const char* name; short rows[12]; const char* note; };
-const Tab TABS[] = {
-    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, DO_STANDARD, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
+Tab TABS[] = {
+    {"Game", {S_VOLUME, S_RUMBLE, S_RUMBLE_SIZE, S_DEAD, S_MOVE, DO_STANDARD, DO_LEAVE, DO_BACK, -1}, "Moving with the D-pad: a button set to Walk slows you down, for tilts too."},
     {"Buttons", {S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, DO_STANDARD, DO_BACK, -1}, "Each button's name on a GameCube controller, as the game's Controls menu has it."}};
 constexpr int TAB_COUNT = sizeof TABS / sizeof *TABS;
-int s_tab, s_row;
+int s_tab, s_row; bool s_sure, s_several; volatile bool s_leave;  // leaving for the menu with the versions is asked twice
+void onlyOne() { short* r = TABS[0].rows; while (*r >= 0 && *r != DO_LEAVE) r++; for (; *r >= 0; r++) r[0] = r[1]; }  // no other version: nowhere to go back to
 int rows() { int n = 0; while (TABS[s_tab].rows[n] >= 0) n++; return n; }
 void close() { menu_open = false; save(); }
 
@@ -170,7 +171,7 @@ void paint() {
         const int id = TABS[s_tab].rows[i]; const bool on = i == s_row;
         if (on) { round(168, y + 2, 944, h, 20, SHADE, SHADE); round(166, y - 1, 948, h, 20, 0x6FE6FFFFu, 0x3C78E0FFu); round(170, y + 3, 940, h - 8, 16, WHITE, 0xA9C4F2FFu); }
         const uint32_t c = on ? DARK : WHITE; const float ty = y + (h - 2 - size * 32 / 27) / 2;
-        text(196, ty, size, id == DO_BACK ? "Back" : id == DO_STANDARD ? "Reset this page" : SETTINGS[id].name, c);
+        text(196, ty, size, id == DO_BACK ? "Back" : id == DO_LEAVE ? s_sure && on ? "What is not saved is lost. Press Cross again" : "Choose another game" : id == DO_STANDARD ? "Reset this page" : SETTINGS[id].name, c);
         if (id >= S_COUNT) continue;
         const Setting& q = SETTINGS[id]; char v[48]; if (q.names) snprintf(v, sizeof v, "%s", q.names[set[id] - q.low]); else snprintf(v, sizeof v, "%d%%", set[id]);
         const float w = wide(v, size);
@@ -216,8 +217,8 @@ bool menu_open;
 static bool s_choosing, s_notes_up; static unsigned s_held;
 void menu_input(unsigned held) {
     if (s_choosing) { s_held = held; return; }
-    static bool made; static unsigned was; static int again; unsigned hit = held & ~was; was = held;
-    if (hit & M_OPEN) { if (menu_open) close(); else { if (!made) { made = true; pictures(); } menu_open = true; s_row = 0; } hit = 0; }
+    static bool made; static unsigned was; static int again; if (s_leave) return; unsigned hit = held & ~was; was = held;
+    if (hit & M_OPEN) { if (menu_open) close(); else { if (!made) { made = true; pictures(); } static bool looked; if (!looked) { looked = true; if (!s_several && !pack_start) onlyOne(); } menu_open = true; s_row = 0; s_sure = false; } hit = 0; }
     if (!menu_open && (s_told.load() || s_notes_up)) {
         if (!made) { made = true; pictures(); }
         if ((s_notes_up = paintNotes())) return;
@@ -226,13 +227,13 @@ void menu_input(unsigned held) {
     if (held & 15) { if (hit & 15) again = 24; else if (--again <= 0) { hit |= held & 15; again = 5; } }
     if (hit & (M_PREV | M_NEXT)) { s_tab = (s_tab + (hit & M_NEXT ? 1 : TAB_COUNT - 1)) % TAB_COUNT; s_row = 0; hit = 0; }
     const int n = rows(); if (hit & M_UP) s_row = (s_row + n - 1) % n; if (hit & M_DOWN) s_row = (s_row + 1) % n;
-    const int id = TABS[s_tab].rows[s_row];
+    const int id = TABS[s_tab].rows[s_row]; if (id != DO_LEAVE) s_sure = false;
     if (id < S_COUNT) {
         const Setting& q = SETTINGS[id]; int v = set[id];
         if (hit & M_RIGHT || (hit & M_OK && q.names)) v += q.step; else if (hit & M_LEFT) v -= q.step;
         const int before = set[id]; set[id] = v < q.low ? q.names ? q.high : q.low : v > q.high ? q.names ? q.low : q.high : v;
         if (id >= S_CROSS && id <= S_R2 && set[id] != before) giveOn(id, before);
-    } else if (hit & M_OK) { if (id == DO_BACK) close(); else for (int i = 0; TABS[s_tab].rows[i] >= 0; i++) if (TABS[s_tab].rows[i] < S_COUNT) standard(TABS[s_tab].rows[i]); }
+    } else if (hit & M_OK) { if (id == DO_BACK) close(); else if (id == DO_LEAVE) { if (s_sure) { close(); s_leave = true; } else s_sure = true; } else for (int i = 0; TABS[s_tab].rows[i] >= 0; i++) if (TABS[s_tab].rows[i] < S_COUNT) standard(TABS[s_tab].rows[i]); }
     if (hit & M_BACK) close();
     if (hit) apply();
     if (menu_open) paint();
@@ -355,6 +356,7 @@ bool menu_tell(const char* text) {
     if (e) { menu_asking = false; ps3_log("[ps3] no window: %x\n", unsigned(e)); } return !e;
 }
 bool menu_account_wanted() { return s_wanted; }
+bool menu_leave_wanted() { return s_leave; }
 extern "C" void rsx_wait_idle(void);
 bool menu_front() {
     if (s_front.load(std::memory_order_acquire) == 2) { rsx_wait_idle(); s_front.store(3); for (;;) usleep(100000); }  // another program comes: nothing may be under way
@@ -369,6 +371,7 @@ bool menu_front() {
 #define SONG_AT PS3_USRDIR "/data/song.txt"
 void menu_choose(const std::vector<Version>& all) {
     if (all.size() < 2) return;
+    s_several = true;
     int now = 0, test = -1; if (FILE* f = fopen(CHOSEN_AT, "r")) { if (fscanf(f, "%d", &now) != 1 || now < 0 || now >= int(all.size())) now = 0; fclose(f); }
     if (FILE* f = fopen(PS3_USRDIR "/debug/version.txt", "r")) { if (fscanf(f, "%d", &test) != 1 || test >= int(all.size())) test = -1; fclose(f); }  // for tests nobody plays
     if (test < 0) {

@@ -78,7 +78,7 @@ void learn(State& s) {
             if (t == 3) next += (v + 7) & ~7u; else if (t > 3) next += 8;
             if (!off && (t < 2 || t > 3 || w >> 28 & 1 || s_kind[(pc - LISTS) / 8] != 2)) break;
         } else if (off && (kind == 2 || kind == 4 || (kind == 3 && t < 2))) {
-        } else if (kind == 6 && ((off && !t) || (t && t < 3))) next += v * 8;
+        } else if (kind == 6 && t < 3 && (off || (t && !(w >> 28 & 1) && s_kind[(pc - LISTS) / 8] == 2))) next += v * 8;
         else if (kind == 6 && t == 3) {
         } else break;
         pc = next;
@@ -158,7 +158,10 @@ bool walk(State& s) {
                 }
                 if (on) return true;
                 s.pc += v * 8; break; }
-            if (t <= 3) { if (on && !(line >= LISTS && line < LISTS_END)) strange(); if (t < 3) s.pc += v * 8; break; }
+            if (t <= 3) { if (on && !(line >= LISTS && line < LISTS_END)) strange();
+                // A hook. What it does is in the converted code; the jump itself is still put into memory, as plug-ins look there for what a pack can do
+                else if (on && t < 3) number(line, (base + by) & ~3u, 0x48000000u | ((s.pc - base - by) & 0x03FFFFFCu), 4, base != 0x80000000u);
+                if (t < 3) s.pc += v * 8; break; }
             if (t == 6) { if (on) strange(); break; }  // a switch: no pack has one so far
             if (t == 7) { if (w & 1) s.off >>= 1; const bool was = s.off & 1; s.off = s.off << 1 | uint32_t(was); if (!was) { const uint32_t a = base >> 16; if (a < v >> 16 || a >= (v & 0xFFFF)) s.off |= 1; } break; }
             strange(); break;
@@ -229,7 +232,8 @@ bool load(const char* name, uint32_t to, uint32_t room) {
 }
 }
 GAME_FUNCTION(0x8000192C, CodesBegin) { const uint64_t t = ticks(); State s; begin(s, false); give(c, s); s_time += ticks() - t;
-    if (++s_passes % 3600 == 0) ps3_log("[codes] %.3f ms a pass, %u wild, %u strange\n", double(s_time) / double(s_passes) / 79800.0, unsigned(s_wild), unsigned(s_strange)); return false; }
+    if (++s_passes % 3600 == 0) ps3_log("[codes] %.3f ms a pass, %u wild, %u strange; hooks seen: %d%d%d%d\n", double(s_time) / double(s_passes) / 79800.0, unsigned(s_wild), unsigned(s_strange),
+        at(0x8068478Cu) >> 26 == 18, at(0x800B99FCu) >> 26 == 18, at(0x806DF23Cu) >> 26 == 18, at(0x806DCEF8u) >> 26 == 18); return false; }  // what the plug-in looks for: other costumes, other stages, special rules, teams
 GAME_FUNCTION(0x80001930, CodesNext) { const uint64_t t = ticks(); State s{(c.gpr[15] + c.gpr[4] + 7) & ~7u, c.gpr[6], c.gpr[16], c.gpr[8]}; give(c, s); s_time += ticks() - t; return false; }
 
 void pack_was_read(uint32_t to, uint32_t n) { if (to < LISTS_END && to + n > LISTS) { ps3_fill_places(LISTS, LISTS_END); std::memset(s_kind, 0, sizeof s_kind); } }

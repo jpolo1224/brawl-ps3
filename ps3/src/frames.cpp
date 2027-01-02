@@ -6,13 +6,14 @@
 // frame of it goes to debug/frames.log.
 #include "ps3_runtime.h"
 #include "game_image.h"
+#include "menu.h"
 #include <algorithm>
 #include <cstdio>
 #include <stdio.h>
 #include <cstring>
 #include <string>
 #include <sys/stat.h>
-extern "C" uint32_t ps3_ours; bool ps3_one_step; uint64_t kernel_idle();
+extern char ps3_program[256]; extern "C" uint32_t ps3_ours; bool ps3_one_step; uint64_t kernel_idle();
 namespace {
 constexpr uint32_t SCENES = 0x805A0060u, FRAMES = 0x901812A0u, RANDOM[3] = {0x805A00BCu, 0x805A0424u, 0x8059FF58u}, SERIAL = 0x8059C668u, GLOBAL = 0x805A00E0u, ENTRIES = 0x80624780u;
 #define DEBUG "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/"
@@ -110,5 +111,5 @@ static void pictures() {
     if (next != 1 || (shown != 0 && shown != 2)) return;
     shown = 3; next = 2; static unsigned said; if (said++ < 20) ps3_log("[gx] the game took one picture for another: put right\n");
 }
-GAME_FUNCTION(0x80147394, FramesBegin) { pictures(); *ram(game::SDA - 16464) = 1; begin(); (void)c; return false; }
+GAME_FUNCTION(0x80147394, FramesBegin) { if (menu_leave_wanted()) { ps3_program[0] = 0; ps3_again(); } pictures(); *ram(game::SDA - 16464) = 1; begin(); (void)c; return false; }
 GAME_FUNCTION(0x801473A0, FramesEnd) { *ram(game::SDA - 16464) = 0; end(); (void)c; return false; }
