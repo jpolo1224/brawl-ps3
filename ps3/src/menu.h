@@ -2,7 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <vector>
-enum Set { S_VOLUME, S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, S_DEAD, S_RUMBLE, S_RUMBLE_SIZE, S_MOVE, S_COUNT };
+enum Set { S_VOLUME, S_CROSS, S_CIRCLE, S_SQUARE, S_TRIANGLE, S_L1, S_R1, S_L2, S_R2, S_DEAD, S_RUMBLE, S_RUMBLE_SIZE, S_MOVE, S_UNLOCK, S_COUNT };
 enum Act { ACT_NONE, ACT_A, ACT_B, ACT_X, ACT_Y, ACT_Z, ACT_L, ACT_R, ACT_WALK };  // a GameCube controller's buttons, and one that makes the D-pad push the stick only half way
 extern int set[S_COUNT];
 void settings_load();

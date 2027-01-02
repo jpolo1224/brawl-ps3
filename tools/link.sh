@@ -14,6 +14,8 @@ for f in "$O"/o/*.o; do "$B-objcopy" -O binary -j .hle_list "$f" "$O/one.bin" 2>
 echo "$(($(stat -f %z "$O/hle.bin") / 4)) functions of ours"
 # The menu for the controls stays with the first controller, the only one there is
 export LIFT_POKES="${LIFT_POKES:+$LIFT_POKES,}81832AB8:2C1A0000:2C1A0003"
+# Where the menus ask what has been unlocked they ask us (ps3/src/unlock.cpp); a pack has its own way with that
+[ -n "$PACK" ] || LIFT_POKES="$LIFT_POKES,800B66D0:4E800020,800B66D4:4E800020,800B66D8:4E800020,800B66DC:4E800020,800B66E0:4E800020,800B66E4:4E800020,800B66E8:4E800020,800B66EC:4E800020,800AF368:48007369:4BF9F219,800AF404:480072CD:4BF9F17D,800AF4A8:48007229:4BF9F0D9,8004FAC0:48066C15:4BFFEAD5,8004FA38:48066CA1:4BFFEB51,8004F3D4:48067309:4BFFF1CD,806B1E0C:4BA048C9:4B99C789,806AB83C:4BA0AE99:4B9A2D59,806AB8B8:4BA0AE1D:4B9A2CDD,806A5BC4:4BA10B25:4B9A8C4D,806A8540:4BA0E1AD:4B9A62F5,8181EF7C:4A897759:4A82F619,818131BC:4A8A3525:4A83B60D,81813210:4A8A34D1:4A83B5B9,81813258:4A8A3489:4A83B571,8182D100:4A8895E5:4A8216ED,8068F764:4BA26F89:4B9BF0D1,80690B84:4BA25B69:4B9BDCB1"
 bash "$R/tools/game_object.sh" "$DISC" "$O/hle.bin" | grep -E "tables|traps|places"
 LIBS="$MORE -lstdc++ -lc -lm -lrt -lrsx -lgcm_sys -lio -laudio -lnetctl -lnet -lsysmodule -lsysutil -lz -llv2 -lsysbase -lsysfs -lgcc"
 # The C++ library sets up its streams first of all, before the toolkit has set up memory and system calls: let it wait
