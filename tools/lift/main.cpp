@@ -55,7 +55,7 @@ int main(int c, char** v) {
     t.push_back(uint32_t(slots.size())); t.insert(t.end(), slots.begin(), slots.end());
     // and the modules: what ps3/src/modules.cpp has to know of each before the game reads it
     t.push_back(uint32_t(l.modules.size()));
-    for (auto& m : l.modules) { static_assert(sizeof m.name == 28); for (int k = 0; k < 28; k += 4) t.push_back(game::be32(reinterpret_cast<const uint8_t*>(m.name) + k)); for (uint32_t w : {m.id, m.image, m.bss, m.bss_size, m.fixed, m.sum, m.sections}) t.push_back(w); t.insert(t.end(), m.at, m.at + 24); t.push_back(m.stays); }
+    for (auto& m : l.modules) { static_assert(sizeof m.name == 28); for (int k = 0; k < 28; k += 4) t.push_back(game::be32(reinterpret_cast<const uint8_t*>(m.name) + k)); for (uint32_t w : {m.id, m.image, m.bss, m.bss_size, m.fixed, m.sum, m.sections}) t.push_back(w); t.insert(t.end(), m.at, std::end(m.at)); t.push_back(m.stays); }
     // a pack's lists (ps3/src/pack_codes.cpp): the pieces of code they lay into the game's memory, and where all code lies
     if (!l.laid.empty()) { std::vector<game::Range> all; for (int k = 0; k < l.im.codes; k++) if (all.empty() || all.back().to != l.im.code[k].from) all.push_back(l.im.code[k]); else all.back().to = l.im.code[k].to;
         // and where the calls come back to whose callers a plug-in wants to know: in the game, and in our code

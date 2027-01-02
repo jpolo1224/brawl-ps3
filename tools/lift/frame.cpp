@@ -5,13 +5,39 @@
 #include "sim.cpp"
 #undef main
 #include <map>
+#include <set>
 #include <chrono>
 static vector<uint8_t> A1, A2, LC(0x4000), GP(0x100); static uint8_t s_none[16];
 static vector<uint8_t> CHIP(1 << 26); static size_t s_chip;     // what goes to the graphics chip, byte after byte
 // the pages that have been asked for since the last look: only they can have changed
 static vector<uint8_t> s_seen(0x20000); static vector<u32> s_pages; static void see(u32 a) { const u32 p = (a >> 12 & 0xFFFF) | (a >> 28 == 9) << 16; if (!s_seen[p]) { s_seen[p] = 1; s_pages.push_back(p); } }
-static uint8_t* spot(u32 a) { if (a - 0x80000000u < 0x20000000u) { see(a); if ((a & 4095) > 3500) see(a + 4095); } if (a - 0x80000000u < A1.size()) return &A1[a - 0x80000000u]; if (a - 0x90000000u < A2.size()) return &A2[a - 0x90000000u]; if (a - 0xE0000000u < LC.size()) return &LC[a - 0xE0000000u]; if (a >> 8 == 0xCC0080) return &CHIP[s_chip++ & (CHIP.size() - 1)]; char t[40]; snprintf(t, 40, "memory at %08X", a); throw Bad{t}; }
+// CACHE=<converted folder>: what a PS3's caches would miss of a frame: 32 KB for code (2 ways), 32 KB for data (4), 512 KB for both (8).
+// Every second frame is as one that is played again (the scene hidden). Waits for memory are most of a frame's time there.
+struct Cache { u32 sets, ways; vector<u32> tag; vector<uint64_t> at; uint64_t now = 0; Cache(u32 size, u32 w) : sets(size / 128 / w), ways(w), tag(sets * w, ~0u), at(sets * w) {}
+    bool touch(u32 line) { u32 s = line % sets * ways, old = s; now++; for (u32 i = s; i < s + ways; i++) { if (tag[i] == line) { at[i] = now; return true; } if (at[i] < at[old]) old = i; } tag[old] = line; at[old] = now; return false; } };
+// SKIP=<places>: functions a frame that is played again leaves out; what the match comes to (SUMS) must stay the same
+static bool s_replay; static long long s_skipped; static const set<u32> s_skips = [] { set<u32> r; if (const char* e = getenv("SKIP")) for (char* q = const_cast<char*>(e); *q;) { r.insert(strtoul(q, &q, 16)); while (*q == ',' || *q == ' ') q++; } return r; }();
+// STALE=1: after going back and playing again, which bytes are not what they were, and does the game's own half of a frame (not its
+// drawing) ever read one of them before it writes it? Then leaving something out would tell in a match
+static bool s_stale; static unordered_map<u32, u32> s_bad; static map<pair<u32, u32>, long> s_reads; static u32 s_pcNow; static bool s_stores_; static int s_size;
+static void touched(u32 a) { auto q = s_bad.find(a & ~31u); if (q == s_bad.end()) return; u32 m = 0; for (int b = 0; b < s_size; b++) if ((a & 31) + b < 32) m |= 1u << ((a & 31) + b); if (!(q->second & m)) return; if (s_stores_) { q->second &= ~m; if (!q->second) s_bad.erase(q); } else s_reads[{s_pcNow, a & ~31u}]++; }
+static bool s_cached = getenv("CACHE") != nullptr, s_live; static Cache I1(32768, 2), D1(32768, 4), L2(524288, 8); struct Miss { long long ins, i1, d1, i2, d2, frames; }; static Miss s_miss[2]; static int s_kind; static vector<u32> s_host; static u32 s_pc;
+static std::map<u32, long> s_missAt[2][2]; static u32 s_dline = ~0u, s_iline = ~0u;
+static void data(u32 a) { const u32 l = a >> 7; if (l == s_dline) return; s_dline = l; if (D1.touch(l)) return; s_miss[s_kind].d1++; if (!L2.touch(l)) { s_miss[s_kind].d2++; s_missAt[s_kind][1][s_pc >> 6]++; } }
+static void code_(u32 h) { const u32 l = h >> 7; if (l == s_iline) return; s_iline = l; if (I1.touch(l)) return; s_miss[s_kind].i1++; if (!L2.touch(l)) { s_miss[s_kind].i2++; s_missAt[s_kind][0][s_pc >> 6]++; } }
+static uint8_t* spot(u32 a) { if (s_live) data(a); if (s_stale) touched(a); if (a - 0x80000000u < 0x20000000u) { see(a); if ((a & 4095) > 3500) see(a + 4095); } if (a - 0x80000000u < A1.size()) return &A1[a - 0x80000000u]; if (a - 0x90000000u < A2.size()) return &A2[a - 0x90000000u]; if (a - 0xE0000000u < LC.size()) return &LC[a - 0xE0000000u]; if (a >> 8 == 0xCC0080) return &CHIP[s_chip++ & (CHIP.size() - 1)]; char t[40]; snprintf(t, 40, "memory at %08X", a); throw Bad{t}; }
 static uint8_t* ram(u32 a) { return spot(a); }
+// WROTE=<file>: which 128 bytes each half of a frame (0: the game's step, 1: its drawing) writes to, and with how many stores
+static FILE* s_wrote = getenv("WROTE") ? fopen(getenv("WROTE"), "wb") : nullptr; static std::map<u32, u32> s_lines; static long long s_stores;
+static void wrote(u32 a, int n) { if (a - 0x80000000u >= 0x14000000u) return; s_stores++; s_lines[a >> 7]++; if ((a + n - 1) >> 7 != a >> 7) s_lines[(a + n - 1) >> 7]++; }
+// what noting each store would take: not those next to the stack's or a small-data register, nor in the stack; and of the rest
+// not the ones where the same straight piece of code has just noted the same 128 bytes from the same register
+static long long s_plain, s_fixed, s_stack, s_need, s_again; static u32 s_last[4], s_lastAt; static int s_lastN;
+template <class I> static void note_kind(const I& i, u32 pc, u32 sp, u32 a) {
+    s_plain++; if (i.op >= 36 && i.op != 31 && (i.a == 13 || i.a == 2)) { s_fixed++; return; } if (i.op >= 36 && i.a == 1) { s_stack++; return; } if (a >= 0x805A5160u && a < 0x805B5160u) s_again += 0, s_need++; else s_need++;
+    if (pc - s_lastAt < 64) { for (u32 l : s_last) if (l == a >> 7) { s_again++; s_lastAt = pc; return; } } else for (u32& l : s_last) l = 0;
+    s_last[s_lastN++ & 3] = a >> 7; s_lastAt = pc; }
+static void wrote_out(int f, int half, long long ins) { if (!s_wrote) return; fprintf(s_wrote, "F %d %d %lld %lld\n", f, half, ins, s_stores); for (auto& l : s_lines) fprintf(s_wrote, "%x %u\n", l.first << 7, l.second); s_lines.clear(); s_stores = 0; fprintf(s_wrote, "K %lld %lld %lld %lld %lld\n", s_plain, s_fixed, s_stack, s_need, s_again); s_plain = s_fixed = s_stack = s_need = s_again = 0; }
 #define FAST_TEST
 using std::uint32_t; using std::uint64_t;
 namespace ours {
@@ -44,6 +70,8 @@ static vector<uint8_t> file(const char* n) { vector<uint8_t> b; if (FILE* f = fo
 static const char* s_only = getenv("ONLY"); static bool s_test = getenv("TEST") != nullptr;
 int main(int c, char** v) {
     static Lift L; if (c < 4 || !L.load(v[1])) return 1; L.run(); A1 = file(v[2]); A2 = file(v[3]); if (A1.empty() || A2.empty()) return 1; const int frames = c > 4 ? atoi(v[4]) : 1;
+    // RAW=1: a memory from elsewhere (a Wii's, an emulator's), whose modules lie where it put them: its own code runs
+    if (getenv("RAW")) { L.mem.assign(0x14000000u, 0); memcpy(L.mem.data(), A1.data(), A1.size()); memcpy(&L.mem[0x10000000u], A2.data(), A2.size()); fill(L.index.begin(), L.index.end(), 0); fill(L.save.begin(), L.save.end(), 0); }
     if (c > 5) { auto im = file(v[5]); if (im.size() >= L.mem.size()) { memcpy(L.mem.data(), im.data(), L.mem.size()); if (im.size() > A1.size()) A1.insert(A1.end(), im.begin() + A1.size(), im.end()); for (u32 k = 0x1C7450; k < 0x1C745C; k++) A1[k] = im[k]; /* the recording is older than this fix */ } else { puts("image too small"); return 1; } }
     static vector<u32> none; Run R(L, none, 1); R.gm.flat = spot; for (u32& x : R.g.gq) x = 0; const u32 kinds[8] = {0, 0, 0x40004, 0x50005, 0x60006, 0x70007, 0x05070507, 0x08070807}; for (int i = 0; i < 8; i++) R.g.gq[i] = kinds[i]; R.g.gk = 0xFF;
     for (u32 a = 0; a < 8; a++) L.entries.size(); using namespace ours; const u32 sched = r32(game::SDA - 17336); u32 app = 0;
@@ -56,6 +84,10 @@ int main(int c, char** v) {
     auto call = [&](u32 pc, u32 a, u32 b) {
         Cpu& g = R.g; for (int i = 0; i < 32; i++) g.r[i] = 0; g.r[1] = 0x80004000u - 0x100; g.r[1] = 0x93FF0000u; g.r[2] = game::SDA2; g.r[13] = game::SDA; g.r[3] = a; g.r[4] = b; g.cr = 0; g.lr = 0x80000100u; const long long from = steps; static u32 trail[64]; Trial T; size_t n = 0; down(0); into(pc, 0x80000100u);
         while (pc != 0x80000100u) {
+            if (s_live) { s_pc = pc; s_miss[s_kind].ins++; if (const u32 k = (pc - 0x80000000u) >> 2; k + 1 < s_host.size() && s_host[k]) { const u32 h = s_host[k], n = s_host[k + 1]; code_(h); if (n > h + 4 && n - h < 256) code_(n - 4); } }
+            if (s_stale) { s_pcNow = pc; s_stale = false; u32 w_ = 0; if (pc - game::MEM1 < L.mem.size()) w_ = game::be32(&L.mem[pc - game::MEM1]); const u32 o_ = w_ >> 26, x_ = w_ >> 1 & 1023; s_stores_ = (o_ >= 36 && o_ <= 39) || o_ == 44 || o_ == 45 || o_ == 47 || (o_ >= 52 && o_ <= 55) || o_ == 60 || o_ == 61 || (o_ == 31 && (x_ == 151 || x_ == 183 || x_ == 215 || x_ == 247 || x_ == 407 || x_ == 439 || x_ == 1014 || x_ == 983 || x_ == 663));
+                s_size = o_ == 31 && x_ == 1014 ? 32 : o_ == 34 || o_ == 35 || o_ == 38 || o_ == 39 || (o_ == 31 && (x_ == 87 || x_ == 215)) ? 1 : o_ == 40 || o_ == 41 || o_ == 42 || o_ == 44 || o_ == 45 || (o_ == 31 && (x_ == 279 || x_ == 343 || x_ == 407)) ? 2 : o_ == 50 || o_ == 51 || o_ == 54 || o_ == 55 ? 8 : 4; s_stale = true; }
+            if (s_replay && !s_skips.empty() && s_skips.count(pc)) { s_skipped++; pc = u32(g.lr); continue; }
             if (++steps - from > 8000000) { why = "no end"; break; } trail[n++ & 63] = pc; if (up.size() > 1 && pc == up.back().back) down(up.size() - 1); fns[up.back().fn].own++;
             const auto same = [&] { for (int k : T.o->keeps) if (T.w[k] != u32(g.r[k])) return false; return true; };   // a loop comes by the same place at every turn
             if (T.o && pc == T.back && u32(g.r[1]) == T.sp && same()) {
@@ -85,8 +117,8 @@ int main(int c, char** v) {
                 for (uint8_t b : s_sent) CHIP[s_chip++ & (CHIP.size() - 1)] = b; if (!o.to) g.r[3] = r; if (o.turns) for (int i = 14; i < 32; i++) g.r[i] = w[i]; pc = o.to ? o.to[r - 1] : u32(g.lr); done = true; break;
             }
             if (done) continue;
-            if (pc == 0x801D7974u || pc == 0x801D7950u) { const u32 to = u32(g.r[3]), at = u32(g.r[4]), k = (u32(g.r[5]) & 127 ? u32(g.r[5]) & 127 : 128) * 32; for (u32 i = 0; i < k; i++) *spot((to & ~31u) + i) = *spot((at & ~31u) + i); pc = u32(g.lr); continue; }
-            if (pc == 0x801F0A30u || pc == 0x801F0AF0u || pc == 0x801E892Cu || pc == 0x80023AE4u || pc == 0x801D7AE4u) { pc = u32(g.lr); continue; }   // the graphics chip is through, and the screen has moved on
+            if (pc == 0x801D7974u || pc == 0x801D7950u) { const u32 to = u32(g.r[3]), at = u32(g.r[4]), k = (u32(g.r[5]) & 127 ? u32(g.r[5]) & 127 : 128) * 32; if (s_stale) { for (u32 i = 0; i < k; i += 32) { auto q = s_bad.find((at & ~31u) + i); if (q == s_bad.end()) s_bad.erase((to & ~31u) + i); else { const u32 m = q->second; s_bad[(to & ~31u) + i] = m; } } const bool was = s_stale; s_stale = false; for (u32 i = 0; i < k; i++) *spot((to & ~31u) + i) = *spot((at & ~31u) + i); s_stale = was; } else for (u32 i = 0; i < k; i++) *spot((to & ~31u) + i) = *spot((at & ~31u) + i); pc = u32(g.lr); continue; }
+            if (pc == 0x801E187Cu || pc == 0x801F0A30u || pc == 0x801F0AF0u || pc == 0x801E892Cu || pc == 0x80023AE4u || pc == 0x801D7AE4u) { pc = u32(g.lr); continue; }   // the graphics chip is through, and the screen has moved on
             if (pc == 0x801E1790u || pc == 0x801E0A80u) { printf("  waits at %08X, called from %08X\n", pc, u32(g.lr)); why = "waits"; break; }
             if (pc - game::MEM1 >= L.mem.size() || pc < 0x80001000u) { char t[40]; snprintf(t, 40, "went to %08X", pc); why = t; break; }
             const u32 w = game::be32(&L.mem[pc - game::MEM1]); D i(w); count[pc]++;
@@ -99,6 +131,8 @@ int main(int c, char** v) {
             const u32 at_ = pc; try { pc = R.guest(pc); if (w & 1 && (i.op == 18 || i.op == 16 || i.op == 19) && pc != at_ + 4) into(pc, at_ + 4); }
             catch (Out&) { outs[pc]++; if (i.op >= 32 && i.op <= 55) { if (i.op < 36 || (i.op > 39 && i.op < 44)) g.r[i.d] = 0; pc += 4; } else if (i.op == 31) { if (i.x == 339 || i.x == 23 || i.x == 87 || i.x == 279) g.r[i.d] = 0; pc += 4; } else if (i.op == 19 && i.x == 528) { pc = u32(g.ctr); if (w & 1) into(pc, at_ + 4); } else { char t[90]; snprintf(t, 90, "stopped at %08X (%08X)", pc, w); why = t; break; } }
             catch (Bad& e) { char t[60]; snprintf(t, 60, "%08X: ", pc); why = t + e.s; break; }
+            if (s_wrote) for (auto& x : R.gw) wrote(x.a, x.n);
+            if (s_wrote && !R.gw.empty()) note_kind(i, at_, u32(g.r[1]), R.gw[0].a);
             for (auto& x : R.gw) if (x.a >> 8 == 0xCC0080) for (int b = x.n - 1; b >= 0; b--) CHIP[s_chip++ & (CHIP.size() - 1)] = uint8_t(x.v >> 8 * b);
             R.gw.clear();
         }
@@ -106,8 +140,43 @@ int main(int c, char** v) {
         if (!why.empty()) { printf("%s after %lld\n", why.c_str(), steps - from); for (size_t k = n > 40 ? n - 40 : 0; k < n; k++) printf(" %08X", trail[k & 63]); puts(""); u32 sp = u32(g.r[1]); for (int k = 0; k < 14; k++) try { printf(" < %08X", r32(sp + 4)); sp = r32(sp); } catch (Bad&) { break; } puts(""); }
         return why.empty(); };
     int ran = 0; auto t0 = chrono::steady_clock::now();
-    for (int f = 0; f < frames; f++) { const long long a = steps; if (!call(0x80017618u, app, 0)) break; const long long b = steps; if (!call(0x8001789Cu, app, 0)) break; ran++; printf("frame %d: %lld instructions, then %lld for drawing\n", f, b - a, steps - b); }
+    // REWIND=<n>: after every frame back by n frames (SET=<file>: the places that go back, tools-local/regions.py) and the n played
+    // again, with the scene hidden as rb_replay.cpp of brawl-online-wii does it (Hero88go and Seimy, GPL-3.0-or-later). EVERY=<k>:
+    // only every k-th frame. SUMS=<file>: what each frame came to (ps3/src/frames.cpp); with and without going back it must be the same
+    if (const char* sums = getenv("SUMS")) {
+        vector<pair<u32, u32>> set; if (FILE* q = fopen(getenv("SET"), "r")) { u32 x, y; while (fscanf(q, "%x %x", &x, &y) == 2) set.push_back({x, y}); fclose(q); } const int back = getenv("REWIND") ? atoi(getenv("REWIND")) : 0, every = getenv("EVERY") ? atoi(getenv("EVERY")) : 1;
+        struct Kept { vector<uint8_t> a, b; }; vector<Kept> kept(back + 1); auto of = [](Kept& k, u32 a) { return a < 0x90000000u ? &k.a[a - 0x80000000u] : &k.b[a - 0x90000000u]; };
+        struct Hid { u32 at; uint8_t was, now; }; vector<Hid> hid;
+        auto hide = [&](bool on) { if (!on) { for (auto& h : hid) if (*spot(h.at) == h.now) *spot(h.at) = h.was; hid.clear(); return; }
+            const u32 root = r32(0x8059FF80u); auto c_ = [&](u32 a, uint8_t v) { hid.push_back({a, *spot(a), v}); *spot(a) = v; };
+            for (u32 k = 0; k < 9; k++) { const u32 x = root + 0x399 + 0x18 * k, y = root + 0x4F8 + 2 * k; if (*spot(x) & 0x80) c_(x, *spot(x) & 0x7F); if (*spot(y) && *spot(y + 1) < 0x80) c_(y + 1, 0xFF); } if (*spot(root + 0x464) & 0x40) c_(root + 0x464, *spot(root + 0x464) & ~0x40); };
+        auto good = [&](u32 a) { return !(a & 3) && ((a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u)); }; auto get = [&](u32 a) { return good(a) ? r32(a) : 0u; };
+        auto sum = [&](FILE* o, int f) { fprintf(o, "%d %u %08x %08x %08x", f, get(0x901812A4u), get(0x805A00BCu), get(0x805A0424u), get(0x8059FF58u)); const u32 en = get(0x80624780u);
+            for (u32 k = 0; k < 4 && k < get(0x80624784u); k++) { const u32 e = en + k * 0x244, who = *spot(e + 10); fprintf(o, " | %u %x %x", who, get(get(get(e + 0x28)) + 0x24), get(get(get(e + 0x28)) + 0x34)); if (who >= 4) continue; const u32 all = get(get(get(e + 0x34 + 8 * who) + 0x60) + 0xD8), pl = get(all + 12), st = get(all + 0x70); fprintf(o, " %08x %08x %x", get(pl + 12), get(pl + 16), get(st + 0x34)); } fprintf(o, "\n"); };
+        FILE* o = fopen(sums, "w"); long long logic = 0, draw = 0, alogic = 0, adraw = 0; int again = 0; map<u32, int> differs_;
+        auto frame = [&](long long& l, long long& d) { const long long x = steps; s_stale = !s_bad.empty(); const bool went = call(0x80017618u, app, 0); s_stale = false; if (!went) return false; const long long y = steps; if (!call(0x8001789Cu, app, 0)) return false; l += y - x; d += steps - y; return true; };
+        int f = 0; for (; f < frames; f++) {
+            if (back) { Kept& k = kept[f % (back + 1)]; k.a = A1; k.b = A2; } if (!frame(logic, draw)) break;
+            if (back && f >= back && f % every == 0) { static vector<uint8_t> e1, e2; e1 = A1; e2 = A2; const int from = f - back + 1; for (auto& r : set) for (u32 a = r.first; a < r.second;) { const u32 n = r.second - a; memcpy(spot(a), of(kept[from % (back + 1)], a), n); a += n; }
+                bool ok = true; for (int g = from; g <= f && ok; g++) { if (g != from) { Kept& k = kept[g % (back + 1)]; k.a = A1; k.b = A2; } hide(true); s_replay = true; ok = frame(alogic, adraw); s_replay = false; hide(false); again++; } if (!ok) break;
+                for (auto& r : set) for (u32 a = r.first & ~127u; a < r.second; a += 128) { const uint8_t *x = spot(a), *y = a < 0x90000000u ? &e1[a - 0x80000000u] : &e2[a - 0x90000000u]; if (memcmp(x, y, 128)) { differs_[a]++; if (getenv("STALE")) for (int b = 0; b < 128; b++) if (x[b] != y[b]) s_bad[(a + b) & ~31u] |= 1u << (b & 31); } } }
+            else s_bad.clear();
+            sum(o, f); }
+        fclose(o); printf("%d frames: %lld instructions of the game's, %lld for drawing; %d played again: %lld and %lld. %.1f s\n", f, logic / max(f, 1), draw / max(f, 1), again, alogic / max(again, 1), adraw / max(again, 1), chrono::duration<double>(chrono::steady_clock::now() - t0).count());
+        { map<u32, pair<long, ::std::set<u32>>> by; for (auto& r : s_reads) { by[r.first.first].first += r.second; by[r.first.first].second.insert(r.first.second); } for (auto& b : by) { printf("  stale bytes read at %08X, %ld times, %zu places:", b.first, b.second.first, b.second.second.size()); int n = 0; for (u32 x : b.second.second) if (n++ < 4) printf(" %08X", x); puts(""); } }
+        for (auto& d : differs_) printf("  differs %08X %d\n", d.first, d.second); return why.empty() ? 0 : 1;
+    }
+    // HID=1: every frame as one that is played again (the scene's layers hidden), for frame-fns.txt and frame-count.txt
+    if (s_cached) { const string d = getenv("CACHE"); auto m = file((d + "/map.bin").c_str()); s_host.assign(0x2800000 / 4, 0); for (size_t i = 0; i + 8 <= m.size(); i += 8) { const u32 a = game::be32(&m[i]), h = game::be32(&m[i + 4]) & ~1u; if (a - 0x80000000u < 0x2800000u) s_host[(a - 0x80000000u) >> 2] = 0x20000000u + h; }
+        static vector<pair<u32, uint8_t>> was; for (int f = 0; f < frames; f++) { s_kind = f & 1; was.clear(); if (s_kind) { const u32 root = r32(0x8059FF80u); auto c_ = [&](u32 a, uint8_t v) { was.push_back({a, *spot(a)}); *spot(a) = v; }; for (u32 k = 0; k < 9; k++) { const u32 x = root + 0x399 + 0x18 * k, y = root + 0x4F8 + 2 * k; c_(x, *spot(x) & 0x7F); if (*spot(y)) c_(y + 1, 0xFF); } c_(root + 0x464, *spot(root + 0x464) & ~0x40); }
+            s_replay = s_kind; s_live = f >= 2; const bool ok = call(0x80017618u, app, 0) && call(0x8001789Cu, app, 0); s_live = false; for (auto& w : was) *spot(w.first) = w.second; if (!ok) return 1; if (f >= 2) s_miss[s_kind].frames++; }
+        for (int k = 0; k < 2; k++) { const Miss& m = s_miss[k]; const double n = max(1ll, m.frames); printf("%s: %.0f instructions, misses: code %.0f (from memory %.0f), data %.0f (from memory %.0f); waits about %.2f ms\n", k ? "again " : "normal", m.ins / n, m.i1 / n, m.i2 / n, m.d1 / n, m.d2 / n, ((m.i1 + m.d1 - m.i2 - m.d2) * 30 + (m.i2 + m.d2) * 450) / n / 3.2e6);
+            if (FILE* o = fopen(k ? "out/miss-again.txt" : "out/miss-normal.txt", "w")) { for (int t = 0; t < 2; t++) for (auto& e : s_missAt[k][t]) fprintf(o, "%c %08x %.2f\n", t ? 'd' : 'i', e.first << 6, e.second / n); fclose(o); } }
+        return 0; }
+    const auto hid_ = [&] { if (!getenv("HID")) return; const u32 root = r32(0x8059FF80u); for (u32 k = 0; k < 9; k++) { const u32 x = root + 0x399 + 0x18 * k, y = root + 0x4F8 + 2 * k; *spot(x) &= 0x7F; if (*spot(y)) *spot(y + 1) = 0xFF; } *spot(root + 0x464) &= ~0x40; };
+    for (int f = 0; f < frames; f++) { hid_(); s_replay = getenv("HID") != nullptr; const long long a = steps; if (!call(0x80017618u, app, 0)) break; const long long b = steps; wrote_out(f, 0, b - a); if (!call(0x8001789Cu, app, 0)) break; wrote_out(f, 1, steps - b); ran++; printf("frame %d: %lld instructions, then %lld for drawing\n", f, b - a, steps - b); }
     printf("%.1f s\n", chrono::duration<double>(chrono::steady_clock::now() - t0).count()); for (auto& o : outs) if (o.second) printf("  left out at %08X (%08X): %ld\n", o.first, game::be32(&L.mem[o.first - game::MEM1]), o.second);
+    if (!L.checks.empty()) { double n = 0, places = 0; for (auto& e : count) if (int k = L.at(e.first); k >= 0) if (auto q = L.checks.find(k); q != L.checks.end()) n += double(e.second) * q->second.size(), places += q->second.size(); printf("looks: %.0f a frame, at %.0f places\n", n / max(ran, 1), places); }
     for (auto& e : s_score) printf("%s: %ld calls, %ld left to the game, %ld wrong; %.0f of the game's instructions a picture\n", e.first.c_str(), e.second.ran, e.second.left, e.second.wrong, double(e.second.steps) / max(ran, 1));
     if (FILE* o = fopen("out/frame-fns.txt", "w")) { fprintf(o, "frames %d\n", ran); for (auto& f : fns) fprintf(o, "f %08x %ld %lld %lld\n", f.first, f.second.calls, f.second.own, f.second.all); for (auto& e : edges) fprintf(o, "e %08x %08x %ld %lld\n", e.first.first, e.first.second, e.second.first, e.second.second); fclose(o); }
     if (FILE* o = fopen("out/frame-count.txt", "w")) { for (auto& e : count) fprintf(o, "%08x %ld\n", e.first, e.second); fclose(o); }

@@ -5,6 +5,7 @@
 #include "menu.h"
 #include "online.h"
 #include "ps3_runtime.h"
+#include "rewind.h"
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -30,19 +31,22 @@ bool goes_on(CpuContext& c) { c.pc = host_place(c.pc) + game::WAIT_SKIP; return 
 // The places where the game stops for us (game::STOPS), in their order there
 bool top(CpuContext& c) {
     static bool listed; if (!listed) { listed = true; list_plugin(); s_on = online_start && online_start(PS3_USRDIR "/net"); ps3_log("[net] playing over the network: %s\n", s_on ? "there" : "not in this program"); }
+    if (rewind_net(c.gpr[1])) { if (rewind_net_calls(c)) { c.lr = host_place(TOP); return true; } }
+    else if (rewind_top(c)) { c.lr = host_place(TOP); return true; } else if (rewind_again()) return goes_on(c);
     if (!s_on) return goes_on(c);
     uint32_t target = 0;
     switch (online_top(state(c), &target)) {
     case ONLINE_SKIP: c.lr = host_place(END); c.pc = host_place(game::NEXT_PICTURE); return true;  // the game's other threads go on meanwhile
     case ONLINE_CALL: c.lr = host_place(TOP); c.pc = host_place(target); return true;
     }
+    rewind_net_frame();
     return goes_on(c);
 }
 // The game runs as many steps for a picture as the screen had pictures since the last one. The fighters' bones are only laid out
 // anew with a drawing, so a step more or less changes where a hit lands: for two machines to agree it has to be one, always
 bool one() { return ps3_one_step || (s_on && online_drives()); }
 bool elapsed(CpuContext& c) { if (one()) c.gpr[20] = 1; return goes_on(c); }
-bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; at(c.gpr[23] + 0xFC) = at<uint16_t>(c.gpr[23] + 0xF8); } return goes_on(c); }
+bool steps(CpuContext& c) { if (one()) { c.gpr[20] = 1; note(c.gpr[23] + 0xFC, 4); at(c.gpr[23] + 0xFC) = at<uint16_t>(c.gpr[23] + 0xF8); } return goes_on(c); }
 template <void (*ask)(const OnlineState&)> bool tell(CpuContext& c) { if (s_on) ask(state(c)); return goes_on(c); }
 bool frame_end(CpuContext& c) {
     if (!s_on) return goes_on(c);
@@ -66,6 +70,16 @@ STOP(9, "TextLetter", letter);
 // "Has it loaded?", asked of nothing at all when a screen had no memory for its files: no, as a Wii would read it
 bool loaded(CpuContext& c) { if (!inRam(c.gpr[3], 0x20)) { c.gpr[3] = 0; return false; } return goes_on(c); }
 STOP(10, "HasLoaded", loaded);
+// A frame that is played again is not shown: no picture is begun and none is waited for
+bool drawing(CpuContext& c) { if (!rewind_undrawn()) return goes_on(c); gx_catch_up(); return false; }     // nothing of a match depends on it: a frame that is played again leaves it out
+bool drawing_begins(CpuContext& c) { return rewind_unseen() ? false : goes_on(c); }
+bool drawing_ends(CpuContext& c) { if (!rewind_unseen()) return goes_on(c); note(c.gpr[3] + 32, 4); at(c.gpr[3] + 32) = 2; return false; }
+// Sounds, and the functions that give them memory for each of three kinds
+template <uint32_t BEHIND> bool sound(CpuContext& c) { const uint32_t s = rewind_sound(c); if (!s) return goes_on(c); if (s == 1) { c.gpr[3] = 0; c.pc = host_place(BEHIND); } else { c.gpr[24] = s; c.pc = host_place(game::STOP_TO[3]); } return true; }
+bool sound_begins(CpuContext& c) { rewind_sound_begins(c); return goes_on(c); }
+bool sound_stops(CpuContext& c) { return rewind_sound_stays(c) ? false : goes_on(c); }
+STOP(13, "SoundSequence", sound<game::STOP_TO[0]>); STOP(14, "SoundStream", sound<game::STOP_TO[1]>); STOP(15, "SoundWave", sound<game::STOP_TO[2]>); STOP(16, "SoundBegins", sound_begins); STOP(17, "SoundStops", sound_stops);
+STOP(18, "Drawing", drawing); STOP(11, "DrawingBegins", drawing_begins); STOP(12, "DrawingEnds", drawing_ends);
 }
 bool online_on() { return s_on; }
 const uint32_t ONLINE_TICKS = uint32_t(TICKS);

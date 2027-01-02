@@ -24,6 +24,7 @@ namespace ctx { constexpr int LOOP = BASE + 0x668; }  // where ps3_loop_entry li
 namespace ctx { constexpr int BIG = BASE + 0x664; }   // where ps3_big_entry lies (glue.S)
 namespace ctx { constexpr int HOOK = BASE + 0x660; }  // where ps3_hook_entry lies (glue.S)
 namespace ctx { constexpr int DATE = BASE + 0x64C; }  // added to the upper half of the clock: a Wii's menu sets it to the time since 2000
+namespace ctx { constexpr int NOTE_LR = BASE + 0x930; }  // where a check keeps the way back (note.S has 0x900 to 0x92F)
 namespace ctx { constexpr int FAST = BASE + 0x648; }  // where ps3_fast_entry lies (glue.S)
 constexpr int SDA2_OFF = int(game::SDA2 - game::R13), SDA_OFF = int(game::SDA - game::R13);
 
@@ -41,7 +42,7 @@ struct Lift {
     std::map<uint32_t, int> waits;            // places of a loop where our code is called first
     std::map<uint32_t, int> soft;             // of these, the ones called only when something waits
     std::map<uint32_t, int> hle;              // our own functions, by the game's address
-    struct Op { uint32_t w; uint32_t to; uint8_t kind; };  // kind 0: as it is, 1: b/bl, 2: bc, 3 and 4: the upper and lower half of where the code for .to lies, 5 and 6: of where the call before .to comes back to
+    struct Op { uint32_t w; uint32_t to; uint8_t kind; };  // kind 0: as it is, 1: b/bl, 2: bc, 3 and 4: the upper and lower half of where the code for .to lies, 5 and 6: of where the call before .to comes back to, 7: a branch to stubs[.to], 8: a call of note.S
     struct Ins { uint32_t at, w; uint32_t first; uint16_t n; bool leader, wide; uint32_t host; };
     std::vector<Ins> ins; std::vector<Op> ops; std::vector<uint32_t> out;
     std::multimap<uint32_t, std::pair<uint32_t, bool>> soon;      // places that ask for a piece of code (true) or for something at a fixed address
@@ -73,9 +74,12 @@ struct Lift {
     std::set<uint32_t> silent;                        // of `entries`, those the console is not told of
     game::Range asks{};                               // the plug-in that has a room (codes.cpp)
     std::vector<game::Range> laid;                    // code of the lists' that lies in the game's memory
+    // LIFT_NOTE=1: before the game writes to a place the first time in a frame, what is there is put by (note.S), so that it
+    // can go back a few frames (ps3/src/rewind.cpp). Checks, by the instruction they stand in front of: the place d(a), or a + b
+    struct Check { int a, b, d; }; std::map<int, std::vector<Check>> checks; struct Stub { int k, n; Check c; uint32_t host; }; std::vector<Stub> stubs; uint32_t noteAt = 0; std::vector<char> field; void plan(const std::vector<char>& elsewhere);
     void run();
     int at(uint32_t a) const { return a < game::MEM1 || a >= game::IMAGE_END ? -1 : index[(a - game::MEM1) >> 2]; }
 };
 uint32_t f_writes(uint32_t w);  // which floats an instruction of the game sets
 struct D { unsigned op, d, a, b, c, x, rc; int imm; D(uint32_t w) : op(w >> 26), d(w >> 21 & 31), a(w >> 16 & 31), b(w >> 11 & 31), c(w >> 6 & 31), x(w >> 1 & 0x3FF), rc(w & 1), imm(int16_t(w)) {} };
-bool reorder(std::vector<Lift::Op*>& row, std::vector<int>& to);  // order.cpp
+bool reorder(std::vector<Lift::Op*>& row, std::vector<int>& to, const std::vector<Lift::Stub>& stubs);  // order.cpp

@@ -15,9 +15,9 @@ using W4 = uint32_t __attribute__((may_alias, aligned(1))); using W2 = uint16_t 
 inline uint32_t r32(uint32_t a) { return *reinterpret_cast<const W4*>(uintptr_t(a)); }
 inline uint32_t r16(uint32_t a) { return *reinterpret_cast<const W2*>(uintptr_t(a)); }
 inline uint32_t r8(uint32_t a) { return *reinterpret_cast<const uint8_t*>(uintptr_t(a)); }
-inline void w32(uint32_t a, uint32_t v) { *reinterpret_cast<W4*>(uintptr_t(a)) = v; }
-inline void w16(uint32_t a, uint32_t v) { *reinterpret_cast<W2*>(uintptr_t(a)) = uint16_t(v); }
-inline void w8(uint32_t a, uint32_t v) { *reinterpret_cast<uint8_t*>(uintptr_t(a)) = uint8_t(v); }
+inline void w32(uint32_t a, uint32_t v) { note(a, 4); *reinterpret_cast<W4*>(uintptr_t(a)) = v; }
+inline void w16(uint32_t a, uint32_t v) { note(a, 2); *reinterpret_cast<W2*>(uintptr_t(a)) = uint16_t(v); }
+inline void w8(uint32_t a, uint32_t v) { note(a, 1); *reinterpret_cast<uint8_t*>(uintptr_t(a)) = uint8_t(v); }
 inline void soon(uint32_t a) { __builtin_prefetch(reinterpret_cast<const void*>(uintptr_t(a))); }
 // The graphics commands
 struct Fifo {

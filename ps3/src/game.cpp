@@ -5,7 +5,7 @@
 // what would be carried there and back in the background is copied at once. Blocks have 32 bytes, and none means 128.
 GAME_FUNCTION(0x801D7824, LCEnable) { (void)c; return false; }
 GAME_FUNCTION(0x801D7928, LCDisable) { (void)c; return false; }
-static bool blocks(CpuContext& c) { const uint32_t n = c.gpr[5] & 0x7F; std::memmove(ram(cached(c.gpr[3])), ram(cached(c.gpr[4])), 32 * (n ? n : 128)); return false; }
+static bool blocks(CpuContext& c) { const uint32_t n = c.gpr[5] & 0x7F; note(cached(c.gpr[3]), 32 * (n ? n : 128)); std::memmove(ram(cached(c.gpr[3])), ram(cached(c.gpr[4])), 32 * (n ? n : 128)); return false; }
 GAME_FUNCTION(0x801D7950, LCLoadBlocks) { return blocks(c); }
 GAME_FUNCTION(0x801D7974, LCStoreBlocks) { return blocks(c); }
 // The film player looks here first whether that memory is switched on

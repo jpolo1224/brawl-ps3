@@ -189,6 +189,29 @@ u32 g_moves(u32 w, bool sets) {
     return sets ? 0 : ~0u;
 }
 
+#include "note.inc"
+static bool close(const State& s, unsigned r) { return s.near >> r & 1 || (s.known >> r & 1 && s.val[r] >> 25 == 0xCC000000u >> 25); }
+static bool game_hw(u32 a) { return a >> 25 == 0xCC000000u >> 25 || a >= 0xE0000000u; }
+// Where the checks stand. In a straight piece of code the stores by way of one register lie close together: where the first and
+// the last of them are within 128 bytes, a look at these two is enough for all between.
+void Lift::plan(const std::vector<char>& elsewhere) {
+    const int N = int(ins.size()); struct Group { int k = -1, lo = 0, hi = 0; bool words = false; }; Group g[32]; int all = 0, looks = 0;
+    auto out = [&](int a) { Group& q = g[a]; if (q.k < 0) return; checks[q.k].push_back({a, -1, q.lo}); looks++; if (q.words ? (q.hi & ~3) != (q.lo & ~3) : q.hi != q.lo) {   /* where a word is stored by way of it, it is a multiple of 4 */ checks[q.k].push_back({a, -1, q.hi}); looks++; } q.k = -1; };
+    for (int k = 0; k < N; k++) {
+        const u32 w = ins[k].w; D i(w); if (k && (ins[k].leader || ins[k].at != ins[k - 1].at + 4)) for (int a = 0; a < 32; a++) out(a);
+        const bool plain = (i.op >= 36 && i.op <= 39) || i.op == 44 || i.op == 45 || i.op == 47 || (i.op >= 52 && i.op <= 55) || i.op == 60 || i.op == 61;
+        if (plain && !save[k] && !elsewhere[k] && i.a != 1 && i.a != 2 && i.a != 13) { all++;
+            const int d = i.op >= 60 ? int(w << 20) >> 20 : i.imm, n = i.op == 38 || i.op == 39 ? 1 : i.op == 44 || i.op == 45 ? 2 : i.op == 47 ? 4 * (32 - int(i.d)) : i.op == 60 || i.op == 61 ? (w >> 15 & 1 ? 4 : 8) : 4;  // a whole float lies at a multiple of 8
+            const int lo = d, hi = d + n - (n >= 4 ? 4 : 1); Group& q = g[i.a];
+            if (q.k >= 0 && (std::max(q.hi, hi) - std::min(q.lo, lo) >= 128)) out(i.a);
+            if (q.k < 0) q = {k, lo, hi, n >= 4 && !(d & 3)}; else { q.words |= n >= 4 && !(d & 3); q.lo = std::min(q.lo, lo); q.hi = std::max(q.hi, hi); } }
+        const unsigned x6 = i.x & 63; bool two = false;
+        if (i.op == 31) for (unsigned x : {150u, 151u, 183u, 215u, 247u, 407u, 439u, 662u, 663u, 695u, 727u, 759u, 918u, 983u, 1014u}) two |= i.x == x; else if (i.op == 4) two = x6 == 7 || x6 == 39;
+        if (two && !elsewhere[k]) { all++; looks++; checks[k].push_back({int(i.a), int(i.b), 0}); }
+        const u32 m = g_moves(w, true); const bool ends = i.op >= 16 && i.op <= 19; for (int a = 0; a < 32; a++) if (ends || m >> a & 1) out(a);
+    }
+    for (int a = 0; a < 32; a++) out(a); count["stores that are looked at"] = all; count["looks in front of them"] = looks;
+}
 void Lift::run() {
     using game::be32;
     index.assign(mem.size() / 4, -1);
@@ -244,7 +267,7 @@ void Lift::run() {
     for (uint32_t a : game::INSIDE) entries.insert(a);
     for (uint32_t a : game::WAITS) entries.insert(a);
     entries.insert(game::MAKE_JPEG);
-    if (asks.to) { for (uint32_t a : game::STOPS) entries.insert(a); entries.insert(game::NEXT_PICTURE); }
+    if (asks.to) { for (uint32_t a : game::STOPS) entries.insert(a); for (uint32_t a : game::STOP_TO) entries.insert(a); entries.insert(game::NEXT_PICTURE); }
     for (u32 a : entries) if (at(a) >= 0) ins[at(a)].leader = true;
     vector<char> entry(N); for (u32 a : entries) if (at(a) >= 0) entry[at(a)] = 1;
 
@@ -378,7 +401,9 @@ void Lift::run() {
             } }
             return back;
         };
-        const u32 back = flow(false, 0);
+        // A mod's code goes by what a call happened to leave in registers that it need not keep, and by what its game's own code
+        // left there (one fighter's second hand is such a case): with such code laid in, what lies in any of them stays there.
+        const u32 back = flow(false, lists.empty() ? 0 : LOST);
         if (const char* e = getenv("LIFT_WHY")) {  // from there on, the way to where register LIFT_REG is read
             int k = at(strtoul(e, 0, 16)); const u32 bit = 1u << atoi(getenv("LIFT_REG")); std::set<int> was;
             for (int n = 0; n < 400 && k >= 0 && was.insert(k).second; n++) { const u32 w = ins[k].w; D i(w); if (g_moves(w, false) != ~0u && g_moves(w, false) & bit) { fprintf(stderr, "why: read at %08x %08x\n", ins[k].at, w); break; }
@@ -438,7 +463,7 @@ void Lift::run() {
     // ---- one instruction: what is known before it -> the PS3's instructions and what is known after it
     auto usual = [&](u32 pc) -> u32 { if (getenv("LIFT_ASIS")) return 0; for (auto& u : game::USUAL) if (u.at == pc) return at(u.to) >= 0 ? u.to : 0; return 0; };
     vector<int> keptIn, keptFrom; vector<u32> copied;  // copies of what goes on the stack (see below)
-    vector<Op> buf; int cur = 0; bool emit = false, grew = false;
+    vector<Op> buf; int cur = 0; size_t front_ = 0; bool emit = false, grew = false;
     struct Source { int b = -1, d = 0; } source[64], loaded[2]; int ring = 0, lastFree = 0; const bool LEAN = getenv("LIFT_PLAIN");  // the word a float (and its second half) was loaded from, while it is the same
     auto E = [&](u32 w) { if (emit) buf.push_back({w, 0, 0}); };
     auto note = [&](const char* s) { if (emit) { count[s]++; } };
@@ -549,6 +574,7 @@ void Lift::run() {
         if (emit) { auto h = hle.find(pc); if (h != hle.end() && !fast.count(pc)) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function"); }
             h = waits.find(pc); if (h != waits.end()) { E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("a loop that waits"); }
             h = soft.find(pc); if (h != soft.end()) { E(Df(32, 2, 13, ctx::PEND)); E(0x2C020000); E(0x41820000 | 20); E(Df(32, 2, 13, ctx::HLE)); E(mts(2, 9)); E(Df(14, 2, 0, h->second)); E(0x4E800420); note("our function, when something waits"); } }
+        front_ = buf.size();     // jumps into ours come first of all, and come back right behind themselves: a check goes after them
 
         // what is needed soon after this place and always lies where it lies (soon.h, found by tools/codeahead.cpp)
         if (emit && ins[k].leader && !soon.empty()) for (auto e = soon.lower_bound(pc); e != soon.end() && e->first == pc; ++e) {
@@ -883,6 +909,13 @@ void Lift::run() {
         for (int k = 0; k < N; k++) if (entry[k]) { st0[k] = none; seen[k] = 1; work.push_back(k); }
     }
     if (const char* e = getenv("LIFT_SHOW")) { const int k = at(strtoul(e, 0, 16)); for (int q = k; q < k + 14; q++) fprintf(stderr, "%08x %08x live %08x\n", ins[q].at, ins[q].w, glive[q]); }
+    vector<int> guarded;  // stores that look at their address first (game::unsure) put by what was there themselves: runtime.cpp
+    if (getenv("LIFT_NOTE")) { vector<char> chip(N, 0); State s = none; for (int k = 0; k < N; k++) { if (ins[k].leader) s = seen[k] ? st0[k] : none; D q(ins[k].w);
+            const bool by = q.op >= 32 && q.op < 62 && q.a && q.a != 1 && q.a != 2 && q.a != 13; const auto isChip = [&] { return close(s, q.a) || (s.known >> q.a & 1 && game_hw(s.val[q.a] + (q.op >= 56 ? int(ins[k].w << 20) >> 20 : q.imm))); }; if (by) chip[k] = isChip();
+            if (asks.to && game::unsure(ins[k].at)) { bool g = by && !(s.known >> q.a & 1) && ((q.op >= 36 && q.op <= 39) || q.op == 44 || q.op == 45 || (q.op >= 52 && q.op <= 55)); if (q.op == 31) for (unsigned x : {151u, 183u, 215u, 247u, 407u, 439u, 663u, 695u, 727u, 759u}) g |= q.x == x; if (g) { chip[k] = 1; guarded.push_back(k); } }
+            step(s, k); if (by && q.op >= 36 && !(q.op & 1)) chip[k] |= isChip(); /* some are only known for what they are by the store itself */ if ((q.op == 16 || q.op == 18 || (q.op == 19 && (q.x == 16 || q.x == 528))) && ins[k].w & 1) { s.clean &= KEEP; s.strict &= KEEP; s.known &= KEEP; s.near &= KEEP; } } plan(chip); }
+    // the registers a check has to itself, where some are free
+    vector<u32> own(N, 0); for (auto& q : checks) { const int k = q.first; u32 spare = ~(glive[k] | g_moves(ins[k].w, false) | g_moves(ins[k].w, true) | 1u << 0 | 1u << 1 | 1u << 2 | 1u << 13); for (auto& e : q.second) { spare &= ~(1u << e.a); if (e.b >= 0) spare &= ~(1u << e.b); } for (size_t n = 0; n < q.second.size() && spare; n++) { own[k] |= spare & -spare; spare &= spare - 1; } }
     // ---- what a function puts on its stack and soon reads back (its return address, the registers it has to keep): a PS3
     // waits 40 steps for that. Where a register stays free from there to there, in this function and in all it calls, a copy
     // waits in it. The words on the stack are written all the same.
@@ -898,7 +931,7 @@ void Lift::run() {
         struct Way { bool call, leaves, always, pointer; };
         auto way = [&](int k) { D i(ins[k].w); const bool l = ins[k].w & 1, rg = i.op == 19 && (i.x == 16 || i.x == 528), j = i.op == 18 || i.op == 16 || rg; return Way{j && l, rg && !l, j && !l && (i.op == 18 || (i.d & 20) == 20), rg && i.x == 528}; };
         std::function<u32(int)> loses;  // the registers that may be others when the function comes back
-        auto here = [&](int k) -> u32 { const u32 w = ins[k].w, g = g_moves(w, true); D i(w); if (i.op == 46 || i.op == 47 || (i.op == 19 && i.x == 50) || (g_moves(w, false) == ~0u) || toChip[k]) return ALL_; return g & ALL_; };
+        auto here = [&](int k) -> u32 { const u32 w = ins[k].w, g = g_moves(w, true); D i(w); if (i.op == 46 || i.op == 47 || (i.op == 19 && i.x == 50) || (g_moves(w, false) == ~0u) || toChip[k]) return ALL_; return (g | own[k]) & ALL_; };
         loses = [&](int f) -> u32 {
             auto d = done.find(f); if (d != done.end()) return d->second; if (!open.insert(f).second) return ALL_;
             const u32 pc = ins[f].at; u32 all = 0;
@@ -952,11 +985,26 @@ void Lift::run() {
     static const char* const kinds[] = {"", "graphics fifo", "graphics fifo floats", "pair calculated", "pair loaded or stored", "second half filled", "jump looked up", "whole float kept", "our function", "address cleared", "address of two registers", "carry", "estimate"};
     auto add = [&](int slot, int n) { const int o = ctx::BASE + 0x600 + 4 * slot; buf.push_back({Df(32, 2, 13, o), 0, 0}); buf.push_back({Df(14, 2, 2, n), 0, 0}); buf.push_back({Df(36, 2, 13, o), 0, 0}); };
     auto counted = [&](u32 a) { if (a < 0x81800000u) return true; const game::Module* in = nullptr; for (auto& m : modules) if (m.image <= a && (!in || m.image > in->image)) in = &m; return in && (!strncmp(in->name, "ft_", 3) || !strncmp(in->name, "st_", 3)); };
+    field.assign(N, 7); if (!checks.empty()) for (int k = 0; k < N;) { int e = k; u32 used = 0; do { const u32 w = ins[e].w; D i(w);
+            if (i.op == 10 || i.op == 11 || (i.op == 31 && (i.x == 0 || i.x == 32 || i.x == 512)) || (i.op == 63 && (i.x == 0 || i.x == 32 || i.x == 64)) || (i.op == 4 && !(i.x & 31) && i.x < 128)) used |= 1u << (i.d >> 2); if (i.op == 16) used |= 1u << (i.a >> 2); if (i.op == 19) used |= 1u << (i.d >> 2) | 1u << (i.a >> 2) | 1u << (i.b >> 2);
+            e++; } while (e < N && !begins(e) && ins[e].at == ins[e - 1].at + 4);
+        const int f = !(used >> 7 & 1) ? 7 : !(used >> 6 & 1) ? 6 : 5; if (f == 5 && used >> 5 & 1) bad("no condition field free"); for (; k < e; k++) field[k] = char(f); }
+    bool ran_ = false;
     emit = true; State s = none;
     for (int k = 0; k < N; k++) {
+        if (ins[k].leader || !k || ins[k].at != ins[k - 1].at + 4) ran_ = always.count(ins[k].at) || often.count(ins[k].at);
         if (ins[k].leader) { s = seen[k] ? st0[k] : none; for (auto& e : source) e.b = -1; }
         const bool toFifo = [&] { D q(ins[k].w); if (!q.a || !(s.known >> q.a & 1)) return false; const u32 e = s.val[q.a] + (q.op >= 56 ? int(ins[k].w << 20) >> 20 : q.imm); return (e & 0xFFFFFF00u) == 0xCC008000u; }(); loaded[0].b = loaded[1].b = -1;
-        buf.clear(); const auto before = counting ? count : std::map<std::string, int>(); step(s, k); D i(ins[k].w);
+        buf.clear(); front_ = 0; const auto before = counting ? count : std::map<std::string, int>(); step(s, k); D i(ins[k].w);
+        if (auto q = checks.find(k); q != checks.end()) { vector<Op> c; auto o = [&](u32 w, u32 to = 0, uint8_t kind = 0) { c.push_back({w, to, kind}); };
+            auto place = [&](const Check& e, int t = 2) { if (e.b < 0) o(Df(14, t, e.a, e.d)); else if (!e.a) o(mr(t, e.b)); else o(Xf(31, t, e.a, e.b, 266)); };
+            u32 spare = own[k] & ~copied[k]; for (auto& e : source) if (e.b >= 0) spare &= ~(1u << e.b);
+            for (auto& e : q->second) { if (e.a == 2 || e.b == 2 || e.a == 13 || e.b == 13) { bad("a check by way of r2"); continue; }
+                int t = 2; if (spare) { t = __builtin_ctz(spare); spare &= spare - 1; count["checks by way of a free register"]++; }
+                place(e, t); o(21u << 26 | t << 21 | t << 16 | 25u << 11 | 7u << 6 | 31u << 1); o(Df(25, t, t, int(0x8C00))); o(Df(34, t, t, 0)); o(Df(11, field[k] << 2, t, 0)); const u32 cond = u32(field[k]) * 4 + 2;
+                if (ran_) { o(16u << 26 | 12u << 21 | cond << 16, u32(stubs.size()), 7); stubs.push_back({k, int(c.size()), e, 0}); }
+                else { o(16u << 26 | 4u << 21 | cond << 16 | 28); o(mfs(2, 8)); o(st(2, ctx::NOTE_LR)); place(e); o(0x48000001u, 0, 8); o(ld(2, ctx::NOTE_LR)); o(mts(2, 8)); } }
+            if (front_) for (auto& e : stubs) if (e.k == k) e.n += int(front_); buf.insert(buf.begin() + front_, c.begin(), c.end()); }
         {   // what of the sources still holds
             const u32 w = ins[k].w, f = f_writes(w) | ps1_writes(w), g = g_moves(w, true); const bool writes = ((i.op >= 36 && i.op <= 39) || i.op == 44 || i.op == 45 || i.op == 47 || (i.op >= 52 && i.op <= 55) || i.op == 60 || i.op == 61) && !toFifo;
             const bool other = i.op == 31 ? g_moves(w, false) == ~0u || !g || (i.x == 183 || i.x == 247 || i.x == 439 || i.x == 695 || i.x == 759) : i.op == 4 ? (i.x & 63) == 7 || (i.x & 63) == 39 || i.x == 1014 : i.op == 16 || i.op == 17 || i.op == 18 || i.op == 19;
@@ -1008,6 +1056,8 @@ void Lift::run() {
         if ((i.op == 16 || i.op == 18 || (i.op == 19 && (i.x == 16 || i.x == 528))) && ins[k].w & 1) { s.clean &= KEEP; s.strict &= KEEP; s.known &= KEEP; s.near &= KEEP; if (target[k] >= 0) s.gknown &= ~sets[target[k]]; }
         ins[k].first = u32(ops.size()); ins[k].n = uint16_t(buf.size()); ops.insert(ops.end(), buf.begin(), buf.end());
     }
+    for (int k : guarded) if (!hardware.count(ins[k].at)) { fprintf(stderr, "%08X: a store that neither looks at its address nor is looked at\n", ins[k].at); exit(1); }
+    count["stores that look at their address"] = int(guarded.size());
     // ---- the place in the graphics fifo stays in r2 across the jumps inside a function: a load right behind the store of the
     // same is 40 cycles of waiting for a PS3. Behind a call, a trap or an entrance from elsewhere nothing is known of r2.
     if (!counting && !getenv("LIFT_FIFO_AS_IS")) {
@@ -1052,11 +1102,11 @@ void Lift::run() {
     by.resize(ops.size()); for (int k = 0; k < N; k++) for (int q = 0; q < ins[k].n; q++) by[ins[k].first + q] = k;
     if (!counting && !getenv("LIFT_ASIS")) {
         std::vector<Op*> row; std::vector<size_t> spot; size_t moved = 0, rows = 0;
-        auto end = [&] { std::vector<int> to; if (reorder(row, to)) { std::vector<Op> o; std::vector<int> b; for (int q : to) { o.push_back(*row[q]); b.push_back(by[spot[q]]); } for (size_t q = 0; q < row.size(); q++) { moved += size_t(to[q]) != q; ops[spot[q]] = o[q]; by[spot[q]] = b[q]; } rows++; } row.clear(); spot.clear(); };
+        auto end = [&] { std::vector<int> to; if (reorder(row, to, stubs)) { std::vector<Op> o; std::vector<int> b; for (int q : to) { o.push_back(*row[q]); b.push_back(by[spot[q]]); } for (size_t q = 0; q < row.size(); q++) { moved += size_t(to[q]) != q; ops[spot[q]] = o[q]; by[spot[q]] = b[q]; } rows++; } row.clear(); spot.clear(); };
         for (int k = 0; k < N; k++) {
             if (ins[k].leader || ins[k].at != ins[k - 1].at + 4) end();
-            bool jumps = false; for (int q = 0; q < ins[k].n; q++) { const Op& o = ops[ins[k].first + q]; const u32 h = o.w >> 26; jumps |= o.kind || h == 16 || h == 18 || h == 19; }
-            for (int q = 0; q < ins[k].n; q++) { Op& o = ops[ins[k].first + q]; if (jumps || Ppu::of(o.w).fixed) { end(); continue; } row.push_back(&o); spot.push_back(ins[k].first + q); if (row.size() == 160) end(); }
+            bool jumps = false; for (int q = 0; q < ins[k].n; q++) { const Op& o = ops[ins[k].first + q]; const u32 h = o.w >> 26; jumps |= (o.kind || h == 16 || h == 18 || h == 19) && o.kind != 7; }
+            for (int q = 0; q < ins[k].n; q++) { Op& o = ops[ins[k].first + q]; if (jumps || (Ppu::of(o.w).fixed && o.kind != 7)) { end(); continue; } row.push_back(&o); spot.push_back(ins[k].first + q); if (row.size() == 160) end(); }
         }
         end(); count["rows in another order"] = int(rows); count["instructions in another place"] = int(moved);
     }
@@ -1081,18 +1131,20 @@ void Lift::run() {
     // between them now and then; among the others the branch itself becomes two
     vector<char> far(ops.size(), 0); vector<u32> stubAt(ops.size(), 0); vector<vector<int>> pool(row.size());       // behind which piece of the row there are jumps, and to where
     // Any other jump reaches 32 MB. Those that do not get there go by way of a jump in the middle of the program
+    const u32 noteWords = stubs.empty() ? 0 : u32(sizeof NOTE_CODE / 4); vector<vector<int>> looks(row.size()); for (auto& e : stubs) e.n = -1;   // behind which piece what a check does when it has to
     std::map<int, u32> relay; size_t middle = 0; { u64 all = 0, h = 0; for (auto& r : row) for (int k = pieces[r].from; k < pieces[r].to; k++) all += ins[k].n;
         for (size_t r = 0; r < row.size(); r++) { const Piece& P = pieces[row[r]]; for (int k = P.from; k < P.to; k++) h += ins[k].n; const Ins& last = ins[P.to - 1]; const Op* o = last.n ? &ops[last.first + last.n - 1] : nullptr;
             if (h * 2 >= all && !P.hot && (P.link >= 0 || P.to >= N || (o && ((o->kind == 1 && !(o->w & 1)) || o->w == 0x4E800020 || o->w == 0x4E800420)))) { middle = r; break; } } }
     auto near = [&](u32 here, u32 to) { const int64_t d = int64_t(to) - int64_t(here); return d <= 0x1FFFFFC && d >= -0x2000000; };
     for (bool more = true; more;) {
-        more = false; u32 h = 0, since = 0; vector<int> waiting; for (auto& v : pool) v.clear();
+        more = false; u32 h = 0, since = 0; vector<int> waiting, todo; for (auto& v : pool) v.clear(); for (auto& v : looks) v.clear();
         for (size_t r = 0; r < row.size(); r++) {
-            const Piece& P = pieces[row[r]]; const u32 begin = h; for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; n.host = h; h += 4 * (n.n + (n.wide ? 2 : 0)); if (P.hot) for (int q = 0; q < n.n; q++) if (far[n.first + q]) waiting.push_back(int(n.first) + q); }
+            const Piece& P = pieces[row[r]]; const u32 begin = h; for (int k = P.from; k < P.to; k++) { Ins& n = ins[k]; n.host = h; h += 4 * (n.n + (n.wide ? 2 : 0)); if (P.hot) for (int q = 0; q < n.n; q++) { const Op& o = ops[n.first + q]; if (o.kind == 7) { todo.push_back(int(o.to)); stubs[o.to].k = k; stubs[o.to].n = q; } else if (far[n.first + q]) waiting.push_back(int(n.first) + q); } }
             if (P.link >= 0) h += 4;
-            if (r == middle) for (auto& e : relay) { e.second = h; h += 4; }
+            if (r == middle) { noteAt = h; h += 4 * noteWords; for (auto& e : relay) { e.second = h; h += 4; } }
             since += h - begin; const bool goesOn = P.turned || (P.link < 0 && r + 1 < row.size() && row[r + 1] == row[r] + 1), lastHot = P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot);
-            if (!waiting.empty() && ((since > 12000 && !goesOn) || lastHot)) {
+            if ((!waiting.empty() || !todo.empty()) && ((since > 12000 && !goesOn) || lastHot)) {
+                for (int q : todo) { stubs[q].host = h; h += 28; } looks[r] = std::move(todo); todo.clear();
                 std::map<int, u32> to; for (int q : waiting) { const int t = at(ops[q].to); auto e = to.find(t); if (e == to.end()) { e = to.emplace(t, h).first; pool[r].push_back(t); h += 4; } stubAt[q] = e->second; }
                 waiting.clear(); since = 0;
             }
@@ -1107,11 +1159,14 @@ void Lift::run() {
     if (!relay.empty()) count["jumps in the middle for what is too far"] = int(relay.size());
     auto jump = [&](u32 here, int t) { u32 to = ins[t].host; if (!near(here, to)) { auto e = relay.find(t); to = e == relay.end() ? here : e->second; if (e == relay.end() || !near(here, to)) bad("a jump that does not get there"); } return to - here & 0x03FFFFFCu; };
     auto put = [&](u32 w, int k) { out.push_back(w); from.push_back(k); };
+    auto toNote = [&](u32 here) { if (!near(here, noteAt)) { bad("a check too far from note.S"); return 0u; } return noteAt - here & 0x03FFFFFCu; };
     for (size_t r = 0; r < row.size(); r++) { const Piece& P = pieces[row[r]];
         for (int k = P.from; k < P.to; k++) { const Ins& n = ins[k]; if (n.host != out.size() * 4) bad("a place is not where it was thought");
             for (int q = 0; q < n.n; q++) {
                 const Op& o = ops[n.first + q]; const u32 here = u32(out.size()) * 4; const int of = by[n.first + q];
                 if (!o.kind) put(o.w, of);
+                else if (o.kind == 7) { const int d = int(stubs[o.to].host) - int(here); if (stubs[o.to].n < 0 || d > 32764 || d < 0) { fprintf(stderr, "a check at %08x does not reach what it does (%d)\n", n.at, d); exit(1); } put(o.w | d, of); }
+                else if (o.kind == 8) put(o.w | toNote(here), of);
                 else if (o.kind >= 5) {  // where the call before that place leaves the way back
                     const Ins& c = ins[at(o.to - 4)]; int links = 0; for (int z = 0; z < c.n; z++) { const Op& l = ops[c.first + z]; const u32 op = l.w >> 26; links += (op == 18 || op == 16 || (op == 19 && (l.w >> 1 & 0x3FF) != 150)) && l.w & 1; } const Op& e = ops[c.first + c.n - 1]; if (links != 1 || !(e.w & 1) || c.wide) bad("a call with more than one way back");
                     const u32 a = CODE_AT + c.host + 4 * c.n; put(o.w | (o.kind == 5 ? a >> 16 : a & 0xFFFF), of); }
@@ -1121,7 +1176,10 @@ void Lift::run() {
                 else { put((o.w & ~1u) | 8, of); put(0x48000008, of); put(0x48000000u | (o.w & 1) | jump(here + 8, at(o.to)), of); count["far branch"]++; }
             } }
         if (P.link >= 0) put(0x48000000u | jump(u32(out.size()) * 4, P.link), P.to - 1);
+        if (r == middle) for (u32 q = 0; q < noteWords; q++) put(NOTE_CODE[q], P.to - 1);
         if (r == middle) for (auto& e : relay) put(0x48000000u | (e.second == out.size() * 4 && near(e.second, ins[e.first].host) ? ins[e.first].host - e.second & 0x03FFFFFCu : (bad("a jump in the middle does not get there"), 0u)), P.to - 1);
+        for (int t : looks[r]) { const Stub& e = stubs[t]; const int of = by[ins[e.k].first + e.n]; if (e.host != out.size() * 4) bad("a place is not where it was thought"); const u32 back = ins[e.k].host + 4 * u32(e.n) + 4; if (ins[e.k].wide) { fprintf(stderr, "a check before a branch of two\n"); exit(1); }
+            put(mfs(2, 8), of); put(st(2, ctx::NOTE_LR), of); put(e.c.b < 0 ? Df(14, 2, e.c.a, e.c.d) : e.c.a ? Xf(31, 2, e.c.a, e.c.b, 266) : mr(2, e.c.b), of); put(0x48000001u | toNote(u32(out.size()) * 4), of); put(ld(2, ctx::NOTE_LR), of); put(mts(2, 8), of); put(0x48000000u | (back - u32(out.size()) * 4 & 0x03FFFFFCu), of); }
         for (int t : pool[r]) put(0x48000000u | jump(u32(out.size()) * 4, t), P.to - 1);
         if (P.hot && (r + 1 == row.size() || !pieces[row[r + 1]].hot)) count["bytes in the row of what runs"] = int(out.size()) * 4;
     }

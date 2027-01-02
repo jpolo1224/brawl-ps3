@@ -135,7 +135,7 @@ void toList(const uint8_t* p, uint32_t n) {
         const uint32_t base = reg<uint32_t>(PI_BASE) & 0x1FFFFFE0u, end = reg<uint32_t>(PI_END) & 0x1FFFFFE0u, raw = reg<uint32_t>(PI_WPTR);
         uint32_t w = raw & 0x1FFFFFE0u, wrap = raw & 0x20000000u;
         if (end <= base) continue;  // no place to write to yet
-        if (inRam(w | 0x80000000u, 32)) { std::memcpy(reinterpret_cast<void*>(uintptr_t(w | 0x80000000u)), s_burst, 32); dirty_mark(w | 0x80000000u, 32); }
+        if (inRam(w | 0x80000000u, 32)) { note(w | 0x80000000u, 32); std::memcpy(reinterpret_cast<void*>(uintptr_t(w | 0x80000000u)), s_burst, 32); dirty_mark(w | 0x80000000u, 32); }
         w += 32; if (w >= end) { w = base; wrap = 0x20000000u; }
         setReg<uint32_t>(PI_WPTR, w | wrap);
     }
@@ -143,7 +143,7 @@ void toList(const uint8_t* p, uint32_t n) {
 
 // ---- the second thread: reading commands
 const GxSink* s_sink;
-std::atomic<uint32_t> s_finish{0}, s_token{0};
+std::atomic<uint32_t> s_finish{0}, s_token{0}, s_caught{0};
 uint32_t s_finishSeen = 0, s_tokenSeen = 0;
 uint32_t s_vcdLo, s_vcdHi, s_vatA[8], s_vatB[8], s_vatC[8], s_size[8];
 uint8_t s_sizeKnown;
@@ -245,6 +245,7 @@ void skipPicture() {
     s_skip.row = s_skip.now ? s_skip.row + 1 : 0;
     s_skip.now = SKIPS && s_skip.slow && s_skip.same >= 10 && (s_skip.row == 0 ? s_skip.late > refresh * 6 / 10 : s_skip.row == 1 && s_skip.late > refresh);
 }
+bool s_hidden;  // a frame that is played again (rewind.cpp): its registers count, nothing of it is drawn
 uint64_t s_gameJoin;
 void joinForGame() { const unsigned long long t = g_spu_join_ticks; spu_vtx_join(); s_gameJoin += g_spu_join_ticks - t; }
 // A finished picture goes to the screen with the next command after it, or once there is none. What follows it in the stream
@@ -261,6 +262,7 @@ void loadBp(uint32_t w) {
     if (s_later) { if (w == 0x45000002u) { finished(); showNow(); mkw_sink_load_bp(nullptr, w); return; } showNow(); }
     if (w >> 24 >= 0x49 && w >> 24 < 0x51) s_skipBp[(w >> 24) - 0x49] = w;
     if (w >> 24 == 0x52) {
+        if (s_hidden) return;
         if (w & 0x4000) { s_later = w; return; }
         skipCopy(w);
         if (!s_skip.now) mkw_sink_load_bp(nullptr, w);
@@ -349,9 +351,9 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
                     if (known && s_picture - e.made >= 256 && e.bytes != uint32_t(stop - p)) s_keptWrong++;  // changed, and nobody said so
                     e = {where, limit, uint32_t(stop - p), prims, corners, index, now, s_picture, uint32_t(head - p), size >= 1 ? rd<uint32_t>(head) : 0, uint16_t(size), uint8_t(vat), op}; s_keptMade++;
                 }
-                if (prims > 1) { if (!s_skip.now) mkw_sink_draw_run(nullptr, vat, p, uint32_t(stop - p), prims, corners, index, size); s_draws += prims; p = stop; continue; }
+                if (prims > 1) { if (!s_skip.now && !s_hidden) mkw_sink_draw_run(nullptr, vat, p, uint32_t(stop - p), prims, corners, index, size); s_draws += prims; p = stop; continue; }
             }
-            if (!s_skip.now) mkw_sink_draw(nullptr, op & 0xF8, vat, uint16_t(count), p + 3, size);
+            if (!s_skip.now && !s_hidden) mkw_sink_draw(nullptr, op & 0xF8, vat, uint16_t(count), p + 3, size);
             s_draws++; p += total; continue;
         }
         switch (op) {
@@ -361,6 +363,8 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
                 while (p < end && !*p) p++;
                 continue;
             case 0x44: case 0x48: p++; continue;
+            case 0x01: if (list) { s_unknown++; p++; continue; } joinForGame(); s_caught.fetch_add(1, std::memory_order_release); p++; continue;  // gx_catch_up
+            case 0x02: case 0x03: if (list) { s_unknown++; p++; continue; } before(); s_hidden = op == 0x02; p++; continue;  // gx_hide
             case 0x08: if (have < 6) goto out; saw(p, op, p[1], 1, rd<uint32_t>(p + 2)); before(); loadCp(p[1], rd<uint32_t>(p + 2)); p += 6; continue;
             case 0x10: {
                 if (have < 5) goto out;
@@ -437,14 +441,14 @@ void housekeeping() {
         static int asks = -1; static uint64_t looked; struct stat st; static const char file[] = "/dev_hdd0/game/" PS3_ID "/USRDIR/debug/trace.txt";
         if (asks < 0) { asks = !stat("/dev_hdd0/game/" PS3_ID "/USRDIR/debug", &st); if (asks) g_fp_say = ps3_log; }
         if (asks == 2 && !g_ftrace_arm) { asks = 1; for (unsigned i = 0; i < 96; i++) gx_render_dump_copy(i, ps3_log);
-            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 24u << 20}, {"mem2", 0x90000000u, 64u << 20}};
+            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 40u << 20}, {"mem2", 0x90000000u, 64u << 20}};
             for (auto& m : parts) { char p[128]; std::sprintf(p, "/dev_hdd0/game/%s/USRDIR/debug/%s.bin", PS3_ID, m.name); if (FILE* f = std::fopen(p, "wb")) { std::fwrite(ram(m.from), 1, m.size, f); std::fclose(f); } }
             if (FILE* f = std::fopen(PS3_USRDIR "/debug/stream.bin", "wb")) {  // the last commands the game sent, oldest first
                 const uint64_t to = s_read.load(); const size_t off = size_t(to % RING); if (to > RING) std::fwrite(s_ring + off, 1, RING - off, f); std::fwrite(s_ring, 1, off, f); std::fclose(f); }
             ps3_log("[gx] a picture and the game's memory were written down\n"); }
         // debug/mem.txt: the game's memory alone, also when it no longer draws; with that, what each thread does
         if (asks == 1 && t - looked > TICKS && !std::remove("/dev_hdd0/game/" PS3_ID "/USRDIR/debug/mem.txt")) {
-            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 24u << 20}, {"mem2", 0x90000000u, 64u << 20}};
+            const struct { const char* name; uint32_t from, size; } parts[] = {{"mem1", 0x80000000u, 40u << 20}, {"mem2", 0x90000000u, 64u << 20}};
             for (auto& m : parts) { char p[128]; std::sprintf(p, "/dev_hdd0/game/%s/USRDIR/debug/%s.bin", PS3_ID, m.name); if (FILE* f = std::fopen(p, "wb")) { std::fwrite(ram(m.from), 1, m.size, f); std::fclose(f); } }
             kernel_status(); ps3_log("[gx] the game's memory was written down\n"); }
         // debug/touch.txt, with a program that writes down what it touches (tools/lift: LIFT_TRACE): the next two million places
@@ -650,3 +654,18 @@ GAME_FUNCTION(0x801D7774, DCStoreRangeNoSync) { return changed(c); }
 // memory, and ours is with the graphics chip
 static bool make_jpeg(CpuContext& c) { gx::fetch(c.gpr[4], c.gpr[5], c.gpr[6], c.gpr[7]); c.pc = host_place(c.pc) + game::WAIT_SKIP; return true; }
 static NativeFunction s_makeJpeg(game::MAKE_JPEG, make_jpeg, "MakeJpeg");
+
+// Until all that the game has sent is drawn, as far as its memory goes. The game itself waits for that between two pictures, before
+// it writes over the lists of the one before. A frame that is not drawn leaves that wait out with the rest, and going back writes
+// over everything: lists that are still being read then turn into commands nobody gave, and one of those can put any register wrong.
+void gx_catch_up() {
+    if (!s_up) return;
+    static uint64_t sent; static uint32_t asked; static uint64_t sum, most; static unsigned times;
+    gx::flush(); if (s_written.load(std::memory_order_relaxed) == sent) return;   // nothing has come since the last time
+    const uint8_t op = 1; toRing(&op, 1); publish(); asked++; sent = s_written.load(std::memory_order_relaxed);
+    const uint64_t from = ticks();
+    while (int32_t(s_caught.load(std::memory_order_acquire) - asked) < 0) { usleep(40); if (ticks() - from > TICKS / 2) { ps3_log("[gx] the drawing did not catch up\n"); break; } }
+    const uint64_t took = ticks() - from; sum += took; if (took > most) most = took;
+    if (++times == 200) { ps3_log("[gx] waited for the drawing 200 times before going back or leaving one out: %.2f ms each, at most %.2f\n", double(sum) / 200 / 79800.0, double(most) / 79800.0); sum = most = times = 0; }
+}
+void gx_hide(bool on) { ps3_drain_fifo(); const uint8_t op = on ? 2 : 3; toRing(&op, 1); }

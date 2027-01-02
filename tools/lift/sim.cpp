@@ -15,7 +15,7 @@ using namespace std; typedef uint32_t u32; typedef uint64_t u64; typedef int64_t
 static u64 mix(u64 x) { x += 0x9E3779B97F4A7C15ull; x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9ull; x = (x ^ x >> 27) * 0x94D049BB133111EBull; return x ^ x >> 31; }
 struct Out {};    // the run left what the game would really do
 struct Bad { string s; };
-static set<u32> stood;  // instructions that go through the slow way
+static set<u32> stubHosts; static set<u32> stood;  // instructions that go through the slow way
 static u64 bits(double d) { u64 u; memcpy(&u, &d, 8); return u; } static double dbl(u64 u) { double d; memcpy(&d, &u, 8); return d; }
 static float fl(u32 u) { float f; memcpy(&f, &u, 4); return f; } static u32 fb(float f) { u32 u; memcpy(&u, &f, 4); return u; }
 
@@ -25,6 +25,7 @@ struct Mem {
     uint8_t b(u32 a) {
         if (flat) return *flat(a);
         auto f = w.find(a); if (f != w.end()) return f->second;
+        if (L.noteAt && a >= 0x8D000000u && a < 0x8D280000u) return 0;
         // code and what never changes comes from the disc, the rest is made up
         if (a >= game::MEM1 + 0x4000 && a < 0x80406800u && (L.mem[a - game::MEM1] || L.at(a) >= 0)) return L.mem[a - game::MEM1];
         if (a >= 0x8059C420u && a < 0x805A5154u) return L.mem[a - game::MEM1];
@@ -197,6 +198,9 @@ struct Run {
         pch = next;
     }
     // whether `v`, among our code, is where the game's place t went, or a jump there
+    // LIFT_NOTE: the places the game's code has asked to be put by, and what a check does when it has to. Every write has to be to one
+    set<u32> noted; vector<Wr> owed; u32 seenNote = 0;
+    bool noteCall(u32 w) { if (w >> 26 != 18 || !(w & 1) || !L.noteAt || pch + (int(w << 6) >> 6 & ~3) != HB + L.noteAt) return false; noted.insert(u32(h.r[2]) >> 7); hm.put(0x8C000000u | u32(h.r[2]) >> 7, 1, 1); h.r[2] = 0xBAD; pch += 4; seenNote++; return true; }
     bool went(const Lift& L, int t, u64 v) { for (int q = 0; q < 3; q++) { if (HB + L.ins[t].host == v) return true; const u64 o = (v - HB) / 4; if (v < HB || o >= L.out.size() || L.out[o] >> 26 != 18 || L.out[o] & 3) return false; v += int(L.out[o] << 6) >> 6; } return false; }
     int go(u32 start, u64 seed, int limit, string& why, u32& where, bool inside = false) {
         u64 q = seed; auto rnd = [&] { return q = mix(q); };
@@ -222,7 +226,7 @@ struct Run {
                     D q(me); if (q.op == 32 && k + 2 < int(L.ins.size()) && L.ins[k + 1].w == (0x7C0903A6u | q.d << 21) && q.a > 2 && q.a != 13) for (auto& u : game::USUAL) if (u.at == pc + 8 && rnd() & 1) { const u32 a = u32(g.r[q.a]) + q.imm; if (a >= 0x80D00000u && a < 0x80DF0000u && !(a & 3)) { gm.put(a, 4, u.to); hm.put(a, 4, u.to); } } }
                 { D q(me); const bool names = (q.op == 16 && !(q.d & 16) && q.a >= 28) || (q.op == 19 && ((q.x == 16 || q.x == 528) ? !(q.d & 16) && q.a >= 28 : q.x != 150 && (q.a >= 28 || q.b >= 28))); if (lost7 && names) throw Bad{"reads cr7, lost in a call"};
                   if (((q.op == 10 || q.op == 11) && q.d >> 2 == 7) || ((q.op == 63 || q.op == 31 || q.op == 4) && (q.x == 0 || q.x == 32) && q.d >> 2 == 7) || (q.op == 31 && q.x == 144)) lost7 = false; }
-                u32 np = guest(pc); if (me == 0x4E800421u && np != pc + 4) for (auto& u : game::USUAL) if (u.at == pc && u.to == np) s_usual++; regs |= g_moves(me, true); if (me == 0x4E800020u && np != 0x80000100u) regs &= ~0x1FE1u | L.stays[k];
+                const size_t had = gw.size(); u32 np = guest(pc); { D q(me); const bool plain = (q.op >= 36 && q.op < 48) || (q.op >= 52 && q.op < 56) || q.op >= 60; if (!L.checks.empty() && !(plain && (q.a == 1 || q.a == 2 || q.a == 13))) for (size_t z = had; z < gw.size(); z++) owed.push_back(gw[z]); } if (me == 0x4E800421u && np != pc + 4) for (auto& u : game::USUAL) if (u.at == pc && u.to == np) s_usual++; regs |= g_moves(me, true); if ((me == 0x4E800020u || ((me & 0xFC00FFFFu) == 0x4C000020u && np != pc + 4)) && np != 0x80000100u) regs &= ~0x1FE1u | L.stays[k];
                 { const u32 gi = game::be32(&L.mem[pc - game::MEM1]); sure |= f_writes(gi); if (gi & 1 && (gi >> 26 == 18 || gi >> 26 == 16 || gi >> 26 == 19) && np != pc + 4) sure &= L.flive[k];  /* what the caller no longer needs is saved all the same */ if (gi == 0x4E800020u && np != 0x80000100u) sure &= 0xFFFFC000u | L.after_call; }
                 { D wi(game::be32(&L.mem[pc - game::MEM1])); spare.resize(gw.size(), wi.op == 54 && wi.a == 1 && wi.d >= 14 && !(before >> wi.d & 1)); if (L.given[k] && !(wasRegs >> wi.d & 1) && !spare.empty()) spare.back() = 1;
                   // and what it takes back from there is no better than what it saved
@@ -234,8 +238,11 @@ struct Run {
                     u32 off = (pch - HB) / 4; if (off >= hostIns.size()) throw Bad{"left the code"}; u32 w = hostIns[off]; bool ownb = pch == end - 4;
                     // the look-up of a jump: the table's word
                     if ((w & 0xFFE0FFFFu) == 0x80400000u && (w == 0x80420000u || (L.at(u32(h.r[w >> 16 & 31])) >= 0 && L.entries.count(u32(h.r[w >> 16 & 31]))))) { u32 t = u32(hmem(h.r[w >> 16 & 31])); int g2 = L.at(t); if (g2 < 0) throw Out(); h.r[2] = HB + L.ins[g2].host; pch += 4; continue; }
-                    host(w); if (++guard > 60 + int(end - row) / 4) throw Bad{"loop"}; if (ownb) break;
+                    if (noteCall(w)) continue; const u32 was_ = pch; host(w);
+                    if (stubHosts.count(pch)) { while (pch != was_ + 4) { const u32 z = hostIns[(pch - HB) / 4]; if (!noteCall(z)) host(z); if (++guard > 400) throw Bad{"lost in a check"}; } }
+                    if (++guard > 60 + int(end - row) / 4) throw Bad{"loop"}; if (ownb) break;
                 }
+                if (!L.checks.empty()) { const int f = L.field[k]; const u32 m = 15u << (28 - 4 * f); h.cr = (h.cr & ~m) | (g.cr & m); for (auto& x : owed) if (x.a >> 8 != 0xCC0080 && x.a - 0x80000000u < 0x14000000u && !(noted.count(x.a >> 7) && noted.count((x.a + x.n - 1) >> 7))) { char t[80]; snprintf(t, 80, "unnoted write to %08X", x.a); throw Bad{t}; } owed.clear(); }
                 // our link register holds our own addresses
                 for (size_t z = 0; z < gw.size() || z < hw.size(); z++) { if (z >= gw.size() || z >= hw.size()) throw Bad{"number of writes"}; Wr a = gw[z], b = hw[z]; if (a.a >> 8 == 0xCC0080) a.a = 0xCC008000u; if (a.v != b.v && a.n == 4) { int t = L.at(u32(a.v)); if (t >= 0 && (went(L, t, b.v) || went(L, t, b.v + 8))) b.v = a.v; else if (a.v == 0x80000100u && b.v == 0xF000) b.v = a.v; } if (a.a == 0xCC008000u && b.a == a.a && a.n == 4 && b.n == 4 && fl(u32(a.v)) != fl(u32(a.v)) && fl(u32(b.v)) != fl(u32(b.v))) continue;  /* no number: this program has one way to write it, a PS3 leaves the bits */
                 if (spare[z] || (a.a == b.a && a.v == game::SDA && b.v == game::R13)) continue;
@@ -261,7 +268,7 @@ struct Run {
     }
 };
 int main(int c, char** v) {
-    static Lift L; if (!L.load(v[1])) return 1; L.run(); for (auto& t : L.traps) stood.insert(t.at); int runs = c > 2 ? atoi(v[2]) : 4; vector<u32> starts; for (u32 a : L.entries) if (L.at(a) >= 0) starts.push_back(a);
+    static Lift L; if (!L.load(v[1])) return 1; L.run(); for (auto& t : L.traps) stood.insert(t.at); for (auto& e : L.stubs) if (e.n >= 0) stubHosts.insert(Run::HB + e.host); int runs = c > 2 ? atoi(v[2]) : 4; vector<u32> starts; for (u32 a : L.entries) if (L.at(a) >= 0) starts.push_back(a);
     vector<atomic<uint8_t>> hit(L.ins.size()); atomic<size_t> next{0}; atomic<long long> total{0}; atomic<int> fails{0}; mutex mu; map<string, int> kinds; vector<thread> th;
     for (int t = 0; t < 8; t++) th.emplace_back([&] { for (;;) { size_t n = next++; if (n >= starts.size() * runs) return; u32 a = starts[n % starts.size()]; u64 seed = mix(n * 1000003 + 5); Run r(L, L.out, seed); string why; u32 where = 0; int k = r.go(a, seed, 400, why, where);
         if (k < 0) { fails++; lock_guard<mutex> g(mu); string key = why.substr(0, why.find(' ')); static const bool all = getenv("SIM_ALL"); if (kinds[key]++ < 6 || all) printf("from %08X at %08X (%08X): %s\n", a, where, game::be32(&L.mem[where - game::MEM1]), why.c_str()); } else total += k; } });

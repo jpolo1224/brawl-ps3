@@ -1,7 +1,7 @@
 // The online service's core on a PS3: what it wants of the game's machine (Engine) and of the program around it (Host), and the
 // places in the game's main loop where it is asked. The other half: the port's ps3/src/pack_net.cpp; what they share: online.h.
-// A PS3 plays without going back in time, so what the core keeps and puts back of the game's memory is nothing here: the players
-// wait for each other's controllers (RollbackMax 0), and no picture is played twice.
+// Where the program can go back in time (ps3/src/rewind.cpp), nobody waits for the other's controller: a frame that was played
+// with a wrong guess is played again. Otherwise the players wait for each other (RingCount 0).
 #include "online.h"
 #include "signin.h"
 
@@ -31,6 +31,7 @@
 #include "Common/Logging/LogManager.h"
 #include "Core/Core.h"
 #include "Core/Rollback/GameplayOnlineBackend.h"
+#include "Core/Rollback/ReplayPlayback.h"
 #include "Core/System.h"
 
 #include <net/net.h>
@@ -86,28 +87,89 @@ public:
   u32 GetTicksPerField() const override { return u32(u64(ONLINE_TICKS) * 1001 / 60000); }
   u64 GetFakeTimeBase() const override { return online_ticks(); }
   bool IsRollbackResimulating() const override { return m_again; }
-  void SetRollbackResimulating(bool again) override { m_again = again; }
+  void SetRollbackResimulating(bool again) override { m_again = again; online_back_again(again); }
   void SetRollbackLoadWait(bool) override {}
   void SetRollbackAudioWaits(bool) override {}
   void AddRollbackAudioPause(s64) override {}
-  // The PS3's screen sets the pace: the session's own means are its waits at the loop's head
-  void SetRollbackSpeedAdjustment(double) override {}
-  void AdvanceThrottle(DT) override {}
+  // The PS3's screen sets the pace, so a player who is ahead of the other shows one picture twice now and then, and one who is
+  // behind plays a frame that is not drawn, which takes no time of the screen. Called as every pass of the main loop begins
+  void SetRollbackSpeedAdjustment(double factor) override
+  {
+    using namespace std::chrono;
+    const auto now = steady_clock::now();
+    const u64 idle = online_idle();
+    const double took = m_begun == TimePoint{} ? 0 : duration<double, std::milli>(now - m_begun).count();
+    if (m_was_again && took > 0 && took < 50)
+      m_replay = m_replay > 0 ? m_replay + (took - m_replay) / 64 : took;
+    else if (!m_was_again && took > 0 && took < 50)
+      ++m_costs[std::min<size_t>(size_t(std::max(0.0, took - double(idle - m_idle) / 79800.0) * 2), std::size(m_costs) - 1)];
+    m_was_again = m_again;
+    if (!m_again)
+    {
+      online_back_unseen(false);
+      const double late = m_shown == TimePoint{} ? 0 : duration<double, std::milli>(now - m_shown).count() - FRAME_MS - m_slept;
+      m_late = std::max(m_late, late);
+      m_shown = now;
+      m_slept = 0;
+      m_ahead = std::clamp(m_ahead + 1.0 - factor, -4.0, 4.0);
+      if (m_ahead >= 1)
+      {
+        m_ahead -= 1;
+        m_slept = FRAME_MS;
+        ++m_twice;
+        std::this_thread::sleep_for(duration<double, std::milli>(FRAME_MS));
+      }
+      else if (m_ahead <= -1)
+      {
+        m_ahead += 1;
+        ++m_undrawn;
+        online_back_unseen(true);
+      }
+    }
+    m_begun = steady_clock::now();
+    m_idle = online_idle();
+  }
+  void AdvanceThrottle(DT amount) override { m_ahead -= std::chrono::duration<double, std::milli>(amount).count() / FRAME_MS; }
+  // One frame more between the button and the fighter where three frames played again do not fit behind a usual one
+  int ProfileDelayFrames() const override
+  {
+    const double usual = Usual(), again = m_replay > 0 ? m_replay : usual * 0.4;
+    const int more = usual > 0 && usual + 3 * again < FRAME_MS - 0.7 ? 0 : 1;
+    INFO_LOG_FMT(BRAWLBACK, "gprb: a frame takes {:.1f} ms here, one played again {:.1f}: {} more of delay", usual, again, more);
+    return more;
+  }
   void SetPresentPacing(bool) override {}
   void SetPacedSleepLead(PacedSleepLead) override {}
-  void ResetThrottleToNow() override {}
+  void ResetThrottleToNow() override { m_shown = {}; }
   void BeginRollbackBurst() override {}
-  DT TakeMaxBehindSchedule() override { return DT::zero(); }
+  DT TakeMaxBehindSchedule() override
+  {
+    return std::chrono::duration_cast<DT>(std::chrono::duration<double, std::milli>(std::exchange(m_late, 0.0)));
+  }
   std::optional<TimePoint> ScheduledHostTime() override { return std::nullopt; }
   void SleepUntil(TimePoint t) override { std::this_thread::sleep_until(t); }
 
-  void BeginRegionMode(const Ranges&, const Ranges&) override { m_saves = 0; }
-  void EndRegionMode() override { m_saves = 0; }
+  // The port knows the same memory by itself (rewind.cpp) and keeps what a frame changes instead of a copy of all of it
+  void BeginRegionMode(const Ranges&, const Ranges&) override
+  {
+    m_saves = m_loads = 0;
+    online_back_open(m_mailbox ? m_mailbox->phys_start | 0x80000000u : 0, m_mailbox ? m_mailbox->phys_end - m_mailbox->phys_start : 0);
+  }
+  void EndRegionMode() override
+  {
+    online_back_unseen(false);
+    online_back_close();
+    if (m_saves)
+      INFO_LOG_FMT(BRAWLBACK, "gprb: {} frames kept, back {} times, {} times the frame was gone; a frame takes {:.1f} ms, one played again {:.1f}; {} shown twice, {} not drawn", m_saves, m_loads, m_gone, Usual(), m_replay, m_twice, m_undrawn);
+    m_ahead = m_late = 0;
+    m_shown = m_begun = {};
+    m_twice = m_undrawn = m_gone = 0;
+  }
   void ToggleFrameSave() override {}
-  void SaveFrame(s64) override { ++m_saves; }
-  bool LoadFrame(int) override { return false; }
-  int SlotsBackForTag(s64) const override { return -1; }
-  int RingCount() const override { return 0; }
+  void SaveFrame(s64 tag) override { ++m_saves; online_back_keep(tag); }
+  bool LoadFrame(int kept) override { ++m_loads; const bool there = online_back_to(kept); m_gone += !there; return there; }
+  int SlotsBackForTag(s64 tag) const override { const int n = online_back_find(tag); m_gone += n < 0; return n; }
+  int RingCount() const override { return online_back_most(); }
   std::optional<PhysRange> MailboxRegion() const override { return m_mailbox; }
   void SetMailboxRegion(u32 a, u32 n) override
   {
@@ -116,12 +178,27 @@ public:
     else
       m_mailbox.reset();
   }
-  std::vector<std::pair<std::string, double>> SnapshotStats() const override { return {{"save_count", double(m_saves)}}; }
+  std::vector<std::pair<std::string, double>> SnapshotStats() const override { return {{"save_count", double(m_saves)}, {"load_count", double(m_loads)}}; }
   std::vector<std::pair<u32, u64>> PartialGranuleSkips() const override { return {}; }
 
 private:
-  bool m_again = false;
-  u64 m_saves = 0;
+  static constexpr double FRAME_MS = 1001.0 / 60;
+  double Usual() const  // the middle one of what the frames took, without the waiting
+  {
+    u64 all = 0, n = 0;
+    for (u32 c : m_costs) all += c;
+    for (size_t i = 0; i < std::size(m_costs); ++i)
+      if ((n += m_costs[i]) * 2 > all)
+        return (double(i) + 0.5) / 2;
+    return 0;
+  }
+  bool m_again = false, m_was_again = false;
+  double m_ahead = 0, m_late = 0, m_slept = 0, m_replay = 0;
+  TimePoint m_shown{}, m_begun{};
+  u64 m_idle = 0, m_twice = 0, m_undrawn = 0;
+  mutable u64 m_gone = 0;
+  u32 m_costs[80] = {};
+  u64 m_saves = 0, m_loads = 0;
   std::optional<PhysRange> m_mailbox;
 };
 
@@ -169,7 +246,7 @@ public:
   u32 Mem1Size() const override { return 0x01800000u; }
   u8* Mem2() override { return online_ram(0x90000000u, 4); }
   u32 Mem2Size() const override { return 0x04000000u; }
-  void MarkDirty(u32, u32) override {}
+  void MarkDirty(u32 a, u32 n) override { online_note(a, n); }  // patch.py: in front of the write
   void OnScreenMessage(std::string_view text, u32 ms, u32 colour) override { online_message(std::string(text).c_str(), ms, colour); }
   GCPadStatus LocalPad(int channel) override
   {
@@ -224,8 +301,12 @@ static void TrimReplays(const std::string& root)
     unlink(all[i].c_str());
 }
 
+static std::string s_folder;
+static bool s_tests;
 bool online_start(const char* folder)
 {
+  s_folder = folder;
+  s_tests = !access((s_folder + "/../debug").c_str(), F_OK);
   online_network();
   BrawlOnline::SetEngine(&s_engine);
   BrawlOnline::SetHost(&s_host);
@@ -245,6 +326,21 @@ bool online_start(const char* folder)
   Gprb::RegisterOnlineBackend();
   Online::Session::SelectConfigured();
   Online::GameBridge::Reset();
+  // A test without a network: every frame is played again, as many back as the file says
+  if (FILE* f = std::fopen((std::string(folder) + "/../debug/selftest.txt").c_str(), "r"))
+  {
+    Gprb::Session::SyncTestOptions test;
+    unsigned ports = 1;
+    int all = 0;  // 1: also a number for all of the memory after every frame, which takes a PS3 most of a second
+    if (std::fscanf(f, "%d %u %d", &test.distance, &ports, &all) >= 1)
+    {
+      test.ports = ports;
+      test.hash_regions = all;
+      const auto wrong = Gprb::Session::ArmSyncTest(test);
+      online_say(wrong ? wrong->c_str() : "the test of going back is on");
+    }
+    std::fclose(f);
+  }
   online_say("the core has started");
   return true;
 }
@@ -287,9 +383,30 @@ static void AskForAccount(std::optional<BrawlOnline::Engine::PhysRange> mailbox)
   if (Online::Client::GetUser().GetAppState() == Online::AppState::LoggedOut)
     online_need_account("Playing online needs a free Brawl Online account.\n\nSet it up now? The game restarts for this.");
 }
+// A test: debug/replay.txt names a recorded match, which the game then plays again; the core's log says where it differs
+static void PlayAgain()
+{
+  static int wait;
+  static std::string name, path;
+  if (name.empty())
+    name = std::string(s_folder) + "/../debug/replay.txt";
+  if (++wait % 60 || !s_tests)
+    return;
+  FILE* f = std::fopen(name.c_str(), "r");
+  if (!f)
+    return;
+  char text[256] = "";
+  if (std::fgets(text, sizeof text, f))
+    text[std::strcspn(text, "\r\n")] = 0;
+  std::fclose(f);
+  unlink(name.c_str());
+  const auto wrong = Gprb::Replay::Playback::PlayFile(text, true, false);
+  online_say(wrong ? wrong->c_str() : "plays a recorded match again");
+}
 void online_frame_end(const OnlineState& s)
 {
   s_state = s;
+  PlayAgain();
   if (Gprb::Session::OnFrameEnd(Guard()))
     return;
   Online::GameBridge::OnFrameEnd(Guard());

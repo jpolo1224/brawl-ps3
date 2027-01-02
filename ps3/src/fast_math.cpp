@@ -16,10 +16,13 @@
 #include <initializer_list>
 #include <type_traits>
 
+#ifdef FAST_TEST
+#define note(a, n) ((void)0)   // tools/lift: nothing is taken back there
+#endif
 typedef vector float VF; typedef vector unsigned char VB; typedef vector signed int VI; typedef vector signed short VS; typedef vector signed char VC;
 namespace {
 inline VF load(uint32_t a) { const float* p = reinterpret_cast<const float*>(ram(a)); return (VF)vec_or(vec_lvlx(0, p), vec_lvrx(16, p)); }
-inline void store(VF v, uint32_t a) { float* p = reinterpret_cast<float*>(ram(a)); if (a & 15) { vec_stvlx(v, 0, p); vec_stvrx(v, 16, p); } else vec_st(v, 0, p); }
+inline void store(VF v, uint32_t a) { note(a, 16); float* p = reinterpret_cast<float*>(ram(a)); if (a & 15) { vec_stvlx(v, 0, p); vec_stvrx(v, 16, p); } else vec_st(v, 0, p); }
 inline float madd(float a, float b, float c) { return __builtin_fmaf(a, b, c); }
 inline float msub(float a, float b, float c) { return __builtin_fmaf(a, b, -c); }
 inline float nmadd(float a, float b, float c) { return -__builtin_fmaf(a, b, c); }
@@ -52,7 +55,7 @@ uint32_t fast_inverse(uint32_t m, uint32_t to, uint32_t) {
     float r = about(det); r = nmsub(det, r * r, r + r);
     k20 *= r; k21 *= r; k10 *= r; k11 *= r; k00 *= r; k01 *= r; l0 *= r; l1 *= r; l2 *= r;
     const float t0 = nmadd(k00, z, madd(k10, y, k20 * x)), t1 = nmadd(k01, z, madd(k11, y, k21 * x)), t2 = nmadd(l2, z, madd(l1, y, l0 * x));
-    at<float>(to) = k20; at<float>(to + 4) = k10; at<float>(to + 8) = k00; at<float>(to + 12) = t0;
+    note(to, 48); at<float>(to) = k20; at<float>(to + 4) = k10; at<float>(to + 8) = k00; at<float>(to + 12) = t0;
     at<float>(to + 16) = k21; at<float>(to + 20) = k11; at<float>(to + 24) = k01; at<float>(to + 28) = t1;
     at<float>(to + 32) = l0; at<float>(to + 36) = l1; at<float>(to + 40) = l2; at<float>(to + 44) = t2;
     return 1;
@@ -65,7 +68,7 @@ uint32_t fast_turn(uint32_t to, uint32_t q, uint32_t) {
     const float n = madd(z, z, xx) + madd(w, w, yy), i = about(n), s = i * nmsub(n, i, 2.0f) * 2.0f;
     const float p01 = madd(x, y, zw), m01 = msub(x, y, zw), p02 = madd(x, z, yw), p12 = madd(y, z, xw), m02 = nmsub(yw, 2.0f, p02), m12 = nmsub(xw, 2.0f, p12);
     const float d0 = madd(z, z, xx), d1 = zz + yy, d2 = xx + yy;
-    at<float>(to) = nmsub(d1, s, 1.0f); at<float>(to + 4) = m01 * s; at<float>(to + 8) = p02 * s; at<float>(to + 12) = 0;
+    note(to, 48); at<float>(to) = nmsub(d1, s, 1.0f); at<float>(to + 4) = m01 * s; at<float>(to + 8) = p02 * s; at<float>(to + 12) = 0;
     at<float>(to + 16) = p01 * s; at<float>(to + 20) = nmsub(d0, s, 1.0f); at<float>(to + 24) = m12 * s; at<float>(to + 28) = 0;
     at<float>(to + 32) = m02 * s; at<float>(to + 36) = p12 * s; at<float>(to + 40) = nmsub(d2, s, 1.0f); at<float>(to + 44) = 0;
     return 0;
@@ -93,7 +96,7 @@ uint32_t fast_normals(uint32_t m, uint32_t to, uint32_t) {
     if (det == 0.0f) return 0;
     float r = about(det); r = nmsub(det, r * r, r + r);
     const float all[12] = {o00 * r, o01 * r, o02 * r, 0, o10 * r, o11 * r, o12 * r, 0, o20 * r, o21 * r, o22 * r, 0};
-    for (int k = 0; k < 12; k++) at<float>(to + 4 * k) = all[k];
+    note(to, 48); for (int k = 0; k < 12; k++) at<float>(to + 4 * k) = all[k];
     return 1;
 }
 
@@ -312,7 +315,7 @@ uint32_t fast_blend(uint32_t to, uint32_t flags, uint32_t model, uint32_t list) 
             const uint32_t from = at<uint16_t>(list), p = game::BLEND_WORK + 48 * from; const VF by = vec_splat(load(list + 2), 0); const float* r = reinterpret_cast<const float*>(ram(p));
             a = vec_madd(vec_ld(0, r), by, a); b = vec_madd(vec_ld(16, r), by, b); c = vec_madd(vec_ld(32, r), by, c); flag &= from == which ? flag : uint32_t(at(flags + 4 * from));
         }
-        at(flags + 4 * which) = flag; const uint32_t p = to + 48 * which; store(a, p); store(b, p + 16); store(c, p + 32);
+        note(flags + 4 * which, 4); at(flags + 4 * which) = flag; const uint32_t p = to + 48 * which; store(a, p); store(b, p + 16); store(c, p + 32);
     }
     return 0;
 }
@@ -336,7 +339,7 @@ uint32_t fast_angles(uint32_t to, float x, float y, float z) {
     if (y < 0) sy = -sy;
     if (z < 0) sz = -sz;
     const float a = sx * cz, b = cx * cz, c = sx * sz, d = cx * sz;
-    at<float>(to) = cz * cy; at<float>(to + 4) = madd(a, sy, -d); at<float>(to + 8) = madd(b, sy, c); at<float>(to + 12) = 0;
+    note(to, 48); at<float>(to) = cz * cy; at<float>(to + 4) = madd(a, sy, -d); at<float>(to + 8) = madd(b, sy, c); at<float>(to + 12) = 0;
     at<float>(to + 16) = sz * cy; at<float>(to + 20) = madd(c, sy, b); at<float>(to + 24) = madd(d, sy, -a); at<float>(to + 28) = 0;
     at<float>(to + 32) = -sy; at<float>(to + 36) = sx * cy; at<float>(to + 40) = cx * cy; at<float>(to + 44) = 0;
     return 0;

@@ -31,7 +31,8 @@ hot = ' '.join('*(%s)' % l.strip() for l in open(sys.argv[1]) if l.strip()); s =
 assert s.count(k) == 1; open(sys.argv[2], 'w').write(s.replace(k, k + hot + ' '))
 P
 SPRX=; [ -f "$L/lv2-sprx.o" ] && SPRX=$L/lv2-sprx.o
-link() { "$B-ld" --no-demangle --eh-frame-hdr --wrap=fopen --wrap=rename --wrap=__librt_readdir_r -T "$O/game.ld" -Map "$O/game.map" -o "$R/out/game.elf" "$L/lv2-crti.o" "$L/crtbegin.o" "$L/lv2-crt0.o" "$O"/o/*.o "$R/out/game/game.o" $1 -L"$L" \
+# Whether the game's code says what it is about to change (LIFT_NOTE), without which there is no going back (rewind.cpp)
+link() { "$B-ld" --defsym=rewind_noted_at=$([ -n "$LIFT_NOTE" ] && echo 1 || echo 0) --no-demangle --eh-frame-hdr --wrap=fopen --wrap=rename --wrap=__librt_readdir_r -T "$O/game.ld" -Map "$O/game.map" -o "$R/out/game.elf" "$L/lv2-crti.o" "$L/crtbegin.o" "$L/lv2-crt0.o" "$O"/o/*.o "$R/out/game/game.o" $1 -L"$L" \
   --start-group $LIBS --end-group "$L/crtend.o" "$L/lv2-crtn.o" $SPRX > "$O/link.log" 2>&1; }
 problems() { grep -oE "undefined reference to .*|cannot find .*|relocation truncated.*|multiple definition of [^;]*" "$O/link.log" | sort | uniq -c | sort -rn || true; }
 link || true

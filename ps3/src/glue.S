@@ -49,6 +49,7 @@ FUNC ps3_returned
 #define SMALL 0xA0
 FUNC ps3_fast_entry
     lwz r12, HOST_SP(r13)
+    std r11, 0x98 - SMALL(r12)
     mr r11, r1
     mflr r0
     addi r1, r12, -SMALL
@@ -86,7 +87,9 @@ FUNC ps3_fast_entry
     addi r5, r5, -1
     add r4, r4, r5
     add r6, r3, r5
+    // (and it does not touch r11, which a mod's code counts on)
 1:  li r5, 0
+    ld r11, 0x98(r1)
 2:  ld r0, 0x78(r1)
     ld r1, 0x70(r1)
     mtlr r0

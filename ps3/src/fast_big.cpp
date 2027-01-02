@@ -14,15 +14,18 @@
 
 uint32_t fast_concat(uint32_t, uint32_t, uint32_t), fast_inverse(uint32_t, uint32_t, uint32_t), fast_normals(uint32_t, uint32_t, uint32_t), fast_concats(uint32_t, uint32_t, uint32_t, uint32_t);
 constexpr uint64_t NOT_OURS = ~0ull;
+#ifdef FAST_TEST
+#define note(a, n) ((void)0)   // tools/lift: nothing is taken back there
+#endif
 namespace big_ones {
 #ifndef FAST_TEST
 using W4 = uint32_t __attribute__((may_alias, aligned(1))); using W2 = uint16_t __attribute__((may_alias, aligned(1)));
 inline uint32_t r32(uint32_t a) { return *reinterpret_cast<const W4*>(uintptr_t(a)); }
 inline uint32_t r16(uint32_t a) { return *reinterpret_cast<const W2*>(uintptr_t(a)); }
 inline uint32_t r8(uint32_t a) { return *ram(a); }
-inline void w32(uint32_t a, uint32_t v) { *reinterpret_cast<W4*>(uintptr_t(a)) = v; }
-inline void w16(uint32_t a, uint32_t v) { *reinterpret_cast<W2*>(uintptr_t(a)) = uint16_t(v); }
-inline void w8(uint32_t a, uint32_t v) { *ram(a) = uint8_t(v); }
+inline void w32(uint32_t a, uint32_t v) { note(a, 4); *reinterpret_cast<W4*>(uintptr_t(a)) = v; }
+inline void w16(uint32_t a, uint32_t v) { note(a, 2); *reinterpret_cast<W2*>(uintptr_t(a)) = uint16_t(v); }
+inline void w8(uint32_t a, uint32_t v) { note(a, 1); *ram(a) = uint8_t(v); }
 inline void soon(uint32_t a) { __builtin_prefetch(reinterpret_cast<const void*>(uintptr_t(a))); }
 struct Fifo {
     uint8_t* p; Fifo() : p(reinterpret_cast<uint8_t*>(uintptr_t(at(FIFO)))) {}
@@ -33,12 +36,12 @@ struct Fifo {
 inline double root(double x) { return __builtin_sqrt(x); }
 #endif
 inline float f(uint32_t a) { return at<float>(a); }
-inline void f(uint32_t a, float v) { at<float>(a) = v; }
+inline void f(uint32_t a, float v) { note(a, 4); at<float>(a) = v; }
 inline float sum(float a, float b, float c) { return __builtin_fmaf(a, b, c); }
 inline float minus(float a, float b, float c) { return __builtin_fmaf(a, b, -c); }
 inline float less(float a, float b, float c) { return -__builtin_fmaf(a, b, -c); }
 // Eight bytes at a time, as they are
-inline void copy(uint32_t from, uint32_t to, int eights) { for (int i = 0; i < eights; i += 2, from += 16, to += 16) { const double a = at<double>(from), b = at<double>(from + 8); at<double>(to) = a; at<double>(to + 8) = b; } }
+inline void copy(uint32_t from, uint32_t to, int eights) { note(to, 8 * eights); for (int i = 0; i < eights; i += 2, from += 16, to += 16) { const double a = at<double>(from), b = at<double>(from + 8); at<double>(to) = a; at<double>(to + 8) = b; } }
 
 // ---- a scene's 32 cameras
 // What the game keeps of each for drawing: +0 flags, +2 which one is in use, +52 the view, +1588 the projection, +3636 the

@@ -66,7 +66,10 @@ bool finish() {
                 a = wait("One moment...", [] { return account::refresh(); });
                 if (a.ok && !account::state().verified) tell("The link in the mail has not been opened yet. Look in the spam folder too.");
             } else if (yes("Send the mail again?")) { a = wait("One moment...", [] { return account::send_mail_again(); }); if (a.ok) tell("It is on its way."); }
-            else { if (yes("Go on without online play for now?\n\nYou can finish this at the next start.")) return false; continue; }
+            else if (yes("Is " + s.email + " the wrong address?\n\nYes: sign out, and sign in or make an account with another one.")) {
+                wait("Signing out...", [] { return account::sign_out(); }); if (!enter()) return false;     // signed out here even when the service could not be told
+                continue;
+            } else { if (yes("Go on without online play for now?\n\nYou can finish this at the next start.")) return false; continue; }
         } else if (s.tag.empty()) {
             std::string l; if (!type("2 to 4 letters for your player code, such as ABCD", l, 4, false)) return false;
             for (char& c : l) if (c >= 'a' && c <= 'z') c = char(c - 32);

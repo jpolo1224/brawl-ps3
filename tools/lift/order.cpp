@@ -28,9 +28,9 @@ static int run(const std::vector<Ppu>& v, const std::vector<std::vector<Edge>>& 
     }
     return end;
 }
-bool reorder(std::vector<Lift::Op*>& row, std::vector<int>& to) {
+bool reorder(std::vector<Lift::Op*>& row, std::vector<int>& to, const std::vector<Lift::Stub>& stubs) {
     const int n = int(row.size()); if (n < 3) return false;
-    std::vector<Ppu> v; for (auto* o : row) v.push_back(Ppu::of(o->w));
+    std::vector<Ppu> v; for (auto* o : row) { v.push_back(Ppu::of(o->w)); if (o->kind == 7) { Ppu& p = v.back(); const auto& c = stubs[o->to].c; p.fixed = false; p.store = true; p.base = -2; if (c.a) p.r |= 1u << c.a; if (c.b >= 0) p.r |= 1u << c.b; p.w = 1u << 2; } }   // a check: before the stores it is for; what it does when it has to changes r2
     std::vector<std::vector<Edge>> after(n); int ver[32] = {}; std::vector<int> vb(n), vi(n); std::vector<int> old(n);
     for (int i = 0; i < n; i++) {
         old[i] = i; vb[i] = v[i].base >= 0 ? ver[v[i].base] : 0; vi[i] = v[i].index >= 0 ? ver[v[i].index] : 0;
@@ -39,7 +39,7 @@ bool reorder(std::vector<Lift::Op*>& row, std::vector<int>& to) {
             if ((a.w & b.r) || (a.wx & b.rx)) wait = a.lat;
             if ((a.w & b.w) || (a.wx & b.wx) || (a.r & b.w) || (a.rx & b.wx)) wait = std::max(wait, 0);
             const bool ma = a.load || a.store, mb = b.load || b.store;
-            if (ma && mb && (a.store || b.store)) {
+            if (ma && mb && (a.store || b.store) && !(a.base == -2 && b.load) && !(b.base == -2 && a.load)) {
                 const bool same = a.base == b.base && vb[j] == vb[i] && a.index == b.index && (a.index < 0 || vi[j] == vi[i]);
                 const bool apart = same ? a.off + a.size <= b.off || b.off + b.size <= a.off : ours(a) != ours(b);
                 if (a.store && b.store) { if (!(apart && ours(a) != ours(b))) wait = std::max(wait, 0); }

@@ -18,10 +18,11 @@ one() { n=${1##*/ps3/}; o=$O/o/${n//\//_}.o
         gcc $AS $V -std=gnu11 -mcpu=cell -mhard-float -maltivec -mabi=altivec -O3 -fcommon -fno-strict-aliasing -D__PS3__ -DNDEBUG -DLOG_LEVEL_COMPILED=3 -I"$R/ps3/gx" $I -w -c "$1" -o "$o" 2> "$o.err";;
     */ps3/src/*.c) gcc $AS -std=gnu11 -O3 -mcpu=cell -maltivec -mabi=altivec -ffp-contract=off -fno-strict-aliasing -w $I -c "$1" -o "$o" 2> "$o.err";;
     *.c) gcc $AS -O2 -mcpu=cell -w -include $R/ps3/compat/ps3compat.h -I"$R/ps3/compat" $I -c "$1" -o "$o" 2> "$o.err";;
-    *) gcc $CXX -std=gnu++20 -O2 -g1 -w -mcpu=cell -maltivec -mabi=altivec -fno-strict-aliasing -fwrapv -ffp-contract=off -ffunction-sections -fdata-sections -DNDEBUG -D__PS3__ -I"$R/ps3/src" -I"$R/ps3/compat" $I -c "$1" -o "$o" 2> "$o.err";;
+    *) case "$1" in */rewind*|*/menu.cpp|*/import.cpp) T=-mminimal-toc;; *) T=;; esac    # seldom used and with many addresses: a table of their own
+        gcc $CXX $T -std=gnu++20 -O2 -g1 -w -mcpu=cell -maltivec -mabi=altivec -fno-strict-aliasing -fwrapv -ffp-contract=off -ffunction-sections -fdata-sections -DNDEBUG -D__PS3__ -I"$R/ps3/src" -I"$R/ps3/compat" $I -c "$1" -o "$o" 2> "$o.err";;
   esac && echo "OK $n" || { echo "FAIL $n"; grep -m12 -E "rror:" "$o.err" || tail -n 12 "$o.err"; }; }
 export -f one
-# (No -mminimal-toc: our addresses fit into the one table, and with it every small function stores a register only to load it
+# (No -mminimal-toc for the rest: our addresses fit into the one table, and with it every small function stores a register only to load it
 # again at once, which a PS3 waits 40 cycles for.)
 xargs -P "$(nproc)" -I{} bash -c 'one {}' < "$O/part" | tee "$O/result" | grep -v ^OK
 echo "$(grep -c ^OK "$O/result") of $(wc -l < "$O/part") files"

@@ -13,7 +13,7 @@ Super Smash Bros. Brawl on the PlayStation 3, with **Project + and online play**
 ## What's in it
 
 - **Two games in one package.** Pick Regular Brawl or Project + when you start.
-- **Online play in Project +,** through [Brawl Online](https://brawlonline.net). You play against people on PS3 and PC.
+- **Online play in Project +,** through [Brawl Online](https://brawlonline.net). You play against people on PS3 and PC. It uses rollback, so your buttons respond quickly even when the connection is not perfect.
 - **Your account on the PS3.** Create one or sign in on the console, no computer needed.
 - **Local multiplayer** in both games, with up to four controllers. The first one that presses a button is player 1, the next one player 2, and so on.
 - **720p widescreen,** with a 60 FPS target.
@@ -113,6 +113,6 @@ No game file is in this repository. The game's code is translated on your own co
 
 ## Thank you
 
-To sarahkittyy for [Brawl Online](https://brawlonline.net) and for letting this port use it, to the Project + team, to rooklz for the renderer of [mkwps3](https://github.com/rooklz/mkwps3), to the Dolphin team, and to the PS3 homebrew community behind PSL1GHT. None of this would exist without them.
+To sarahkittyy for [Brawl Online](https://brawlonline.net) and for letting this port use it, to Hero88go and Seimy for the [Wii version of Brawl Online](https://github.com/seiiimy/brawl-online-wii) (GPL-3.0 or later), whose way of playing frames again helped with the rollback here, to the Project + team, to rooklz for the renderer of [mkwps3](https://github.com/rooklz/mkwps3), to the Dolphin team, and to the PS3 homebrew community behind PSL1GHT. None of this would exist without them.
 
 This is a free fan project, not affiliated with or endorsed by Nintendo or Sony.

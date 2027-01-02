@@ -15,7 +15,7 @@ constexpr uint32_t MEM1 = 0x80000000u, HOMES = 0x81800000u, IMAGE_END = 0x828000
 struct Range { uint32_t from, to; };
 struct Module {
     char name[28]; uint32_t id, image, bss, bss_size, fixed, sum;  // fixed: what is left of the file once it is linked; sum: of the file before that
-    uint32_t sections, at[24];  // where each lies; the lowest bit: code
+    uint32_t sections, at[32];  // where each lies; the lowest bit: code
     bool stays;                 // one of the seven
 };
 constexpr int MODULES = 224;
@@ -85,7 +85,8 @@ constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u
 // plug-in for it), made like the waits: the head of the main loop, two places where it settles how many frames to run, where its
 // frame counter is kept, its end; where the controllers have been read and where that thread goes round; where a match and its
 // stage begin. And the function that waits for the next picture
-constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u, 0x80071118u, 0x806BF3A4u}, NEXT_PICTURE = 0x801E892Cu;
+constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u, 0x80071118u, 0x806BF3A4u, 0x80023AE4u, 0x80023C70u, 0x801C9AACu, 0x801C9B54u, 0x801C9BFCu, 0x801C9C78u, 0x801BC684u, 0x8001789Cu}, NEXT_PICTURE = 0x801E892Cu;
+constexpr uint32_t STOP_TO[] = {0x801C9AB0u, 0x801C9B58u, 0x801C9C00u, 0x801C9C70u, 0x80022F84u};   // where the game may go on behind a stop (rewind_sound.cpp)
 constexpr uint32_t MAKE_JPEG = 0x8026045Cu;  // begins to make a JPEG of a picture in memory: it stops there for us too, in both programs
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction
 
@@ -102,9 +103,9 @@ inline bool nowhere(uint32_t a) {  // no memory of a Wii is there, nor its hardw
 }
 // Places in the plug-in that read where their caller goes on, to know who asks. Our code lies elsewhere, so they get the game's own
 // address of it; and the functions whose callers they want to know. The last one is the clock: a stage gets the same time everywhere
-constexpr uint32_t CALLERS[] = {0x826E4CC4u, 0x826F4988u, 0x826F4B8Cu, 0x826F4BD0u, 0x826F4C60u, 0x82720548u, 0x8272731Cu};
+constexpr uint32_t CALLERS[] = {0x826E4CE4u, 0x826F519Cu, 0x826F53A0u, 0x826F53E4u, 0x826F5474u, 0x827211D8u, 0x827280B0u};
 constexpr uint32_t CALLED[] = {0x8014FEDCu, 0x80018EC4u, 0x801E1B34u, 0x800B91B8u, 0x800B8EE8u, 0x800B8930u, 0x800B9230u};
-constexpr uint32_t STAGE_CODE = 0x82773B04u;  // where the clock looks up from where to where a stage's code goes
+constexpr uint32_t STAGE_CODE = 0x82774CC4u;  // where the clock looks up from where to where a stage's code goes
 inline bool wants_caller(uint32_t pc) { for (uint32_t a : CALLERS) if (a == pc) return true; return false; }
 inline bool unsure(uint32_t pc) { for (const Part& p : UNSURE) if (pc >= p.from && pc < p.to) return true; return false; }
 

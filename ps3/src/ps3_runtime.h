@@ -32,6 +32,17 @@ inline uint8_t* ram(uint32_t a) { return reinterpret_cast<uint8_t*>(uintptr_t(a)
 inline uint32_t cached(uint32_t a) { return a ? (a & 0x1FFFFFFFu) | 0x80000000u : 0; }  // from a physical or uncached address
 inline bool inRam(uint32_t a, uint32_t n) { return (a >= 0x80000000u && a < RAM_END && n <= RAM_END - a) || (a >= 0x90000000u && a < 0x94000000u && n <= 0x94000000u - a); }
 
+// ---- rewind.cpp: before a place in the game's memory is written to the first time in a frame, its 128 bytes are put by. The
+// game's own code does that by itself (tools/lift/note.S); everything of ours that writes there says so here.
+constexpr uint32_t MARKS = 0x8C000000u;        // a byte for every 128 of the game's memory: 0 when they still have to be put by
+void note_line(uint32_t line);
+inline void note(uint32_t a, uint32_t n) {
+    if (a - 0x80000000u >= 0x14000000u || !n) return;
+    for (uint32_t l = a & ~127u, end = a + n; l < end; l += 128) if (!*ram(MARKS | l >> 7)) note_line(l);
+}
+bool rewind_top(CpuContext& c);                // at the head of the main loop
+bool rewind_again(); bool rewind_undrawn(); bool rewind_unseen(); void gx_catch_up();                           // a frame is being played again: nobody sees or hears it
+
 // A function of the game's that ours stands in for. It returns true when the context it leaves is to be entered at pc.
 struct NativeFunction { uint32_t address; bool (*run)(CpuContext&); const char* name; NativeFunction* next; NativeFunction(uint32_t a, bool (*f)(CpuContext&), const char* n); };
 #define GAME_FUNCTION(address, name) __attribute__((section(".hle_list"), used)) static const uint32_t name##_at = address; static bool name(CpuContext& c); static NativeFunction name##_entry(address, name, #name); static bool name(CpuContext& c)

@@ -22,7 +22,7 @@ struct Call { uint32_t function, first, second; }; std::deque<Call> s_calls; boo
 
 // OSContext: r0-r31, cr, lr, ctr, xer, f0-f31 (0x90), fpscr, srr0 (0x198), srr1, mode, state (0x1A2), gqr (0x1A4), second halves (0x1C8)
 void keep(uint32_t to, const CpuContext& c, bool all, uint32_t pc) {
-    for (int i = all ? 0 : 13; i < 32; i++) at(to + 4 * i) = c.gpr[i];
+    note(to, 0x2C8); for (int i = all ? 0 : 13; i < 32; i++) at(to + 4 * i) = c.gpr[i];
     at(to + 4) = c.gpr[1]; if (!all) at(to + 12) = 1;
     at(to + 0x80) = c.cr; at(to + 0x84) = c.lr; at(to + 0x88) = c.ctr; at(to + 0x8C) = c.xer;
     std::memcpy(ram(to + 0x90), c.fpr, 256); std::memcpy(ram(to + 0x1C8), ram(PS1), 256);

@@ -46,7 +46,7 @@ uint32_t serial() {
     for (int i = 0; i < 18; i++) { int n = 0; for (uint32_t t = get(tasks + (i < 17 ? 0x14 + 4 * i : 0x130)); t && n < 4096; t = get(t + 8), n++) { const uint32_t id = get(t + 0x28); if (id < 0x20000 && id > most) most = id; } }
     return most + 1;
 }
-int s_on = -1; unsigned s_seed; std::string s_text; FILE* s_file;
+int s_on = -1; unsigned s_seed, s_watch, s_keep; std::string s_text; FILE* s_file;
 // The disc's own setting for items is "medium", and a new saved game begins with it. A pack is played without: its makers give out a
 // saved game that says so. This comes before the saved game is read, so whoever wants items keeps them.
 void items() {
@@ -65,21 +65,31 @@ void compare() {
 }
 void begin() {
     items(); compare();
-    if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u", &s_seed) == 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
+    if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u %x %u", &s_seed, &s_watch, &s_keep) >= 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
     ps3_one_step = true;
     static bool was = true; const bool match = inMatch(), first = get(FRAMES + 4) == 1 && get(FRAMES + 0x14) > 1;
-    if (!match || !was || first) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = serial(); }
+    if (s_seed && (!match || !was || first)) { for (int i = 0; i < 3; i++) at(RANDOM[i]) = (s_seed * 2654435761u + unsigned(i) * 40503u) & 0x7FFFFFFFu; if (first || !was) at(SERIAL) = serial(); }
     was = match;
 }
 void end() {
-    if (s_on <= 0 || !inMatch()) return;
+    if (s_on <= 0) return;
+    if (!inMatch()) { if (!s_text.empty()) { std::fwrite(s_text.data(), 1, s_text.size(), s_file); std::fflush(s_file); s_text.clear(); } return; }
+    if (s_keep && get(FRAMES + 4) == s_keep && !rewind_again()) {   // the third number: a frame after which the game's memory is written down, for a comparison with a PC's
+        s_keep = 0; const struct { const char* name; uint32_t from, size; } parts[] = {{DEBUG "mem1.bin", 0x80000000u, 24u << 20}, {DEBUG "mem2.bin", 0x90000000u, 64u << 20}};
+        for (auto& m : parts) if (FILE* o = std::fopen(m.name, "wb")) { std::fwrite(ram(m.from), 1, m.size, o); std::fclose(o); } ps3_log("[frames] the memory after frame %u was written down\n", unsigned(get(FRAMES + 4))); }
+    // debug/regions.txt: places ("address bytes", hex) that go to debug/regions.bin after every frame, behind the frame's number
+    static struct { uint32_t from, size; } places[16]; static int many = -1; static FILE* kept;
+    if (many < 0) { many = 0; if (FILE* o = std::fopen(DEBUG "regions.txt", "r")) { while (many < 16 && std::fscanf(o, "%x %x", &places[many].from, &places[many].size) == 2) many++; std::fclose(o); } if (many) kept = std::fopen(DEBUG "regions.bin", "wb"); }
+    if (kept) { std::fwrite(ram(FRAMES + 4), 1, 4, kept); for (int i = 0; i < many; i++) std::fwrite(ram(places[i].from), 1, places[i].size, kept); }
     const Fighters f = fighters(); const uint32_t all[5] = {get(FRAMES + 4), get(RANDOM[0]), get(RANDOM[1]), get(RANDOM[2]), crc(&f.f[0][0], 24)};
     char line[400]; int n = snprintf(line, sizeof line, "%u %08x %08x %08x %08x %08x", unsigned(all[0]), unsigned(crc(all, 5)), unsigned(all[1]), unsigned(all[2]), unsigned(all[3]), unsigned(all[4]));
     for (auto& p : f.f) if (p[0] != 255) for (uint32_t v : p) n += snprintf(line + n, sizeof line - n, " %x", unsigned(v));
+    if (s_watch && s_watch >= 0x80000000u) n += snprintf(line + n, sizeof line - n, " w %08x %08x %d", unsigned(get(s_watch)), unsigned(get(s_watch + 4)), rewind_again());
     s_text += line; s_text += '\n'; if (s_text.size() > 60000) { std::fwrite(s_text.data(), 1, s_text.size(), s_file); std::fflush(s_file); s_text.clear(); }
 }
 }
+bool frames_in_match() { return inMatch(); }
 // The game's main loop says here that its frames begin, and here that they are done
 // The game's two pictures take turns: 1 is being drawn, 2 is through, 3 is on the screen, 0 is free. One signal of the graphics chip
 // says "through", for the one before as well: when the drawing was a picture late once, the game can take the wrong one for it.

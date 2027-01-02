@@ -37,6 +37,17 @@ void online_say(const char* text);                               // for the log
 void online_message(const char* text, uint32_t ms, uint32_t colour);
 void online_local_pad(int channel, uint8_t record[12]);
 void online_quit(const char* why);
+// Going back (rewind.cpp): a frame is kept under the number of the last one that is done, and the game's memory can go back to it
+int online_back_most();                                          // how many frames back at most, 0: not at all in this program
+bool online_back_open(uint32_t leave, uint32_t size);            // from now on; `leave`: memory that never goes back
+void online_back_close();
+void online_back_keep(int64_t number);
+int online_back_find(int64_t number);                            // how many were kept since, -1: it is gone
+bool online_back_to(int kept);
+void online_back_unseen(bool on);                                // the frame that comes now is not drawn, and no picture is waited for
+uint64_t online_idle();                                          // how long the game has waited so far, 79.8 to a microsecond
+void online_back_again(bool on);                                 // the frames that come now are played again: nobody sees them
+void online_note(uint32_t address, uint32_t size);               // this memory is about to be changed
 void online_need_account(const char* question);                                 // the player chose to play online, and nobody is signed in
 // Before the game, over its own picture (import.cpp)
 bool online_ask(const char* text, bool question);                // yes; or read

@@ -23,8 +23,16 @@ one(R + 'GameplaySession.cpp', ('''  crc = Common::UpdateCRC32(crc, reinterpret_
   }'''))
 # The game's modules, the plug-in too, lie above a Wii's memory here
 one(R + 'GameplayRollback.cpp', ('end <= 0x81800000u)', 'end <= 0x82800000u)'))
-# This side waits for everyone's real inputs and never runs a frame twice: no guessing ahead, no snapshots. A PC may still do both on its side.
-one(R + 'GameplaySession.cpp', ('  cfg.input_prediction_window = MAX_ROLLBACK_FRAMES;', '  cfg.input_prediction_window = 0;'))
+# How many frames may run on guessed inputs is the port's to say: none where it cannot go back. Keeping a frame costs it next to nothing, so
+# every one is kept; and a frame that is played again is not drawn at all, so there are no layers to hide
+one(R + 'GameplaySession.cpp', ('  cfg.input_prediction_window = MAX_ROLLBACK_FRAMES;', '  cfg.input_prediction_window = std::min(MAX_ROLLBACK_FRAMES, BrawlOnline::GetEngine().RingCount());'),
+    ('bool NeedsSnapshot(s64 frame)\n{\n', 'bool NeedsSnapshot(s64 frame)\n{\n  return true;  // ps3\n'),
+    ('    return !v || std::strcmp(v, "0") != 0;\n  }();\n  return enabled;\n}\n\nvoid Restore(', '    return false;  // ps3\n  }();\n  return enabled;\n}\n\nvoid Restore('))
+# A replay that is played keeps no places to jump to: 60 MB more than there is
+one(R + 'GameplaySession.cpp', ('  s.snd_at_key.clear();\n  s.song_at_key.clear();\n  RegionSetSpec spec;', '  s.snd_at_key.clear();\n  s.song_at_key.clear();\n  return;  // ps3\n  RegionSetSpec spec;'))
+# The port has to know of a write before it happens
+one(S + 'core/compat/include/Core/PowerPC/MMU.h', ('    std::memcpy(p, &v, sizeof(T));\n    BrawlOnline::GetHost().MarkDirty(address, sizeof(T));', '    BrawlOnline::GetHost().MarkDirty(address, sizeof(T));\n    std::memcpy(p, &v, sizeof(T));'))
+one(S + 'core/compat/src/Compat.cpp', ('    std::memcpy(p, data, size);\n    BrawlOnline::GetHost().MarkDirty(address, static_cast<u32>(size));', '    BrawlOnline::GetHost().MarkDirty(address, static_cast<u32>(size));\n    std::memcpy(p, data, size);'))
 # Its data files lie next to its settings
 # The PS3 has no certificates of its own where curl looks: the ones that come with the port
 one(C + 'HttpRequest.cpp', ('  curl_easy_setopt(m_curl.get(), CURLOPT_NOSIGNAL, true);\n', '  curl_easy_setopt(m_curl.get(), CURLOPT_NOSIGNAL, true);\n  curl_easy_setopt(m_curl.get(), CURLOPT_CAINFO, (File::GetUserPath(D_USER_IDX) + "Sys/ca.pem").c_str());\n'),
@@ -56,7 +64,7 @@ one(S + 'core/compat/src/Compat.cpp', ("""    return {host.Mem2() + (phys - 0x10
   return {};
 """))
 # Who we are to the service: the release this core is from (as every game made with it says), and a platform of its own
-one(S + 'core/include/BrawlOnline/Online/User.h', ('constexpr char APP_VERSION[] = "0.1.0";', 'constexpr char APP_VERSION[] = "0.2.77";  // ps3: the release of fetch.sh\'s commit'),
+one(S + 'core/include/BrawlOnline/Online/User.h', ('constexpr char APP_VERSION[] = "0.1.0";', 'constexpr char APP_VERSION[] = "0.2.83";  // ps3: the release of fetch.sh\'s commit'),
     ('#if defined(_WIN32)\nconstexpr char APP_PLATFORM[] = "win";', '#if defined(__PS3__)\nconstexpr char APP_PLATFORM[] = "ps3";\n#elif defined(_WIN32)\nconstexpr char APP_PLATFORM[] = "win";'))
 # Off on a PS3 for someone without settings of their own: its toolkit has no IPv6 and no UPnP, and sending a match out to watchers costs time
 one(S + 'core/src/Config/OnlineSettings.cpp', *[('"%s"}, true};' % n, '"%s"}, false};' % n) for n in ('UPnP', 'IPv6', 'StreamGames')])

@@ -33,11 +33,12 @@ bool s_install;  // before the game is entered: the pieces of code are laid down
 uint32_t s_wild, s_strange;
 
 inline void one(uint32_t a, const uint8_t* p, uint32_t s) {
+    note(a, s);     // going back in a match (rewind.cpp) has to know of it
     if (s == 4 && !(a & 3)) at(a) = game::be32(p); else for (uint32_t k = 0; k < s; k++) at<uint8_t>(a + k) = p[k];
 }
 void write(uint32_t line, uint32_t a, const uint8_t* p, uint32_t s) {
     if (!inRam(a, s)) { if (s_wild++ < 8) ps3_log("[codes] %08x writes to %08x\n", unsigned(line), unsigned(a)); return; }
-    if (s_install) { for (auto& l : s_laid) if (a >= l.from && a < l.to) { std::memcpy(ram(a), p, s); return; }
+    if (s_install) { for (auto& l : s_laid) if (a >= l.from && a < l.to) { note(a, s); std::memcpy(ram(a), p, s); return; }
     }
     uint8_t none = 0; uint8_t& kind = line >= LISTS && line < LISTS_END ? s_kind[(line - LISTS) / 8] : none;
     if (!kind || kind == 3) {
@@ -49,7 +50,7 @@ void write(uint32_t line, uint32_t a, const uint8_t* p, uint32_t s) {
         kind = is; return;
     }
     if (kind == 2) return;
-    if (s <= 4) one(a, p, s); else std::memcpy(ram(a), p, s);
+    if (s <= 4) one(a, p, s); else { note(a, s); std::memcpy(ram(a), p, s); }
 }
 // Lines that write to a place that changes from time to time are asked about anew each time
 void number(uint32_t line, uint32_t a, uint32_t v, uint32_t s, bool moves) {
@@ -147,7 +148,7 @@ bool walk(State& s) {
                 }
                 *to = z; break; }
             const uint32_t n = w >> 8 & 0xFFFF; auto side = [&](uint32_t k) { return k == 15 ? base : uint32_t(reg(k)); }; uint32_t a = side(w >> 4 & 15), b = side(w & 15); (t == 5 ? b : a) += v;
-            if (inRam(a, n) && inRam(b, n)) for (uint32_t k = 0; k < n; k++) at<uint8_t>(b + k) = at<uint8_t>(a + k); else strange();
+            if (inRam(a, n) && inRam(b, n)) { note(b, n); for (uint32_t k = 0; k < n; k++) at<uint8_t>(b + k) = at<uint8_t>(a + k); } else strange();
             break; }
         case 6:
             if (t == 0) {
@@ -172,7 +173,7 @@ bool walk(State& s) {
 // What the game wipes, or reads anew, loses the places the converted code goes by
 void keep() {
     static unsigned said;
-    for (auto& l : s_laid) if (std::memcmp(ram(l.from), l.is.data(), std::min<size_t>(l.is.size(), 8))) { std::memcpy(ram(l.from), l.is.data(), l.is.size()); if (said++ < 6) ps3_log("[codes] %s s: %08x is laid down again\n", ps3_seconds(), unsigned(l.from)); }
+    for (auto& l : s_laid) if (std::memcmp(ram(l.from), l.is.data(), std::min<size_t>(l.is.size(), 8))) { note(l.from, l.is.size()); std::memcpy(ram(l.from), l.is.data(), l.is.size()); if (said++ < 6) ps3_log("[codes] %s s: %08x is laid down again\n", ps3_seconds(), unsigned(l.from)); }
 }
 uint64_t s_time, s_passes;
 void begin(State& s, bool first) {

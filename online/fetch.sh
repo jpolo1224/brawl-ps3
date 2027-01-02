@@ -1,7 +1,7 @@
 #!/bin/bash
 # fetch.sh: the online core and what it uses, at the commits it is made for, into src/
 set -e
-C=41240e3622081c7bf3190ba360336395034ffae8; U=https://github.com/sarahkittyy/brawlonline.net.git
+C=099f0f2808d8d543eb73318bfe9243228871fb4c; U=https://github.com/sarahkittyy/brawlonline.net.git
 one() { git init -q "$3"; git -C "$3" fetch -q --depth 1 "$1" "$2"; git -C "$3" checkout -q FETCH_HEAD; }
 git init -q src; cd src; git config remote.origin.url $U; git config remote.origin.promisor true; git config remote.origin.partialclonefilter blob:none
 git sparse-checkout set core dolphin/Source/Core/Common dolphin/Source/Core/Core dolphin/Source/Core/InputCommon dolphin/Externals/{enet,picojson,monocypher,fmt,SFML,mbedtls,xxhash,zlib-ng}

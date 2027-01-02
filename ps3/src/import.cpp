@@ -5,6 +5,7 @@
 #include "ps3_runtime.h"
 #include "unzip.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -176,26 +177,61 @@ bool enough(uint64_t bytes) {
     return false;
 }
 constexpr size_t PIECE = 1 << 20;
-bool copy(const File& from, const std::string& to, char* piece, Bar& bar, Sum& sum) {
-    FILE *in = fopen(from.path.c_str(), "rb"), *out = fopen(to.c_str(), "wb");
-    if (in) setvbuf(in, nullptr, _IONBF, 0);
+// debug/broken.txt: a file of this name stops being readable in its middle, as often as the number behind it says: for tests
+bool broken(const std::string& path, uint64_t at, uint64_t size) {
+    static int times = -1; static char name[128]; if (times < 0) { times = 0; if (FILE* f = fopen(PS3_USRDIR "/debug/broken.txt", "r")) { if (fscanf(f, "%127s %d", name, &times) != 2) times = 0; fclose(f); } }
+    return times > 0 && ends(path, name) && at >= size / 2 && times--;
+}
+// Gigabytes from a USB drive: one read that fails for a moment would end it all, and the next try would meet another one. So the
+// file is opened anew and read on from there, five times with more and more time in between. why: what to tell the player
+bool copy(const File& from, const std::string& to, char* piece, Bar& bar, Sum& sum, std::string& why) {
+    FILE *in = nullptr, *out = fopen(to.c_str(), "wb"); int e = errno; bool wrote = out != nullptr;
     if (out) setvbuf(out, nullptr, _IONBF, 0);
-    bool ok = in && out;
-    for (uint64_t left = from.size; ok && left;) {
-        const size_t n = size_t(std::min<uint64_t>(PIECE, left));
-        ok = fread(piece, 1, n, in) == n && fwrite(piece, 1, n, out) == n;
-        if (ok) sum.add(piece, n);
-        left -= n; bar.add(n);
+    uint64_t at = 0; unsigned tries = 0;
+    while (wrote && (!in || at < from.size)) {
+        const size_t n = size_t(std::min<uint64_t>(PIECE, from.size - at)); errno = 0;
+        if (!in && (in = fopen(from.path.c_str(), "rb"))) { setvbuf(in, nullptr, _IONBF, 0); if (at && fseeko(in, off_t(at), SEEK_SET)) { e = errno; fclose(in); in = nullptr; } }
+        if (!in || broken(from.path, at, from.size) || fread(piece, 1, n, in) != n) {
+            e = errno; if (in) fclose(in); in = nullptr;
+            ps3_log("[import] cannot read %s at %llu of %llu, error %d\n", from.path.c_str(), (unsigned long long)at, (unsigned long long)from.size, e);
+            if (++tries > 5) break;
+            for (const uint64_t until = ticks() + TICKS / 4 * (1u << tries); ticks() < until;) { alive(); usleep(10000); }
+            continue;
+        }
+        errno = 0; if (n && fwrite(piece, 1, n, out) != n) { e = errno; wrote = false; break; }
+        sum.add(piece, n); at += n; bar.add(n);
     }
-    if (in) fclose(in);
-    if (out && fclose(out)) ok = false;
-    return ok && sizeOf(to) == int64_t(from.size);
+    const bool read = in && at == from.size; if (in) fclose(in);
+    errno = 0; if (out && fclose(out)) { if (wrote) e = errno; wrote = false; }
+    if (read && wrote && sizeOf(to) != int64_t(from.size)) { e = errno; wrote = false; }
+    if (read && wrote) return true;
+    const std::string name = from.path.size() > 90 ? "..." + from.path.substr(from.path.size() - 87) : from.path;
+    if (!wrote) { ps3_log("[import] cannot write %s, error %d\n", to.c_str(), e); why = "This file could not be written to the console:\n\n" + name + "\n\nError " + std::to_string(e) + ". Check that the console has enough free space and try again."; }
+    else why = "This file could not be read from the USB drive:\n\n" + name + "\n\nCopy it to the drive again, or use another USB drive or port. What is copied already is kept.";
+    return false;
+}
+// Left whole by a copy that was cut off? Then it need not come from the drive again
+bool kept(const std::string& to, uint64_t size, uint32_t wanted, char* piece, Bar& bar) {
+    if (sizeOf(to) != int64_t(size)) return false;
+    FILE* f = fopen(to.c_str(), "rb"); if (!f) return false;
+    setvbuf(f, nullptr, _IONBF, 0); Sum sum; uint64_t at = 0;
+    for (size_t n; (n = fread(piece, 1, PIECE, f)) > 0; at += n) { sum.add(piece, n); alive(); }
+    fclose(f); if (at != size || sum.value() != wanted) return false;
+    bar.add(size); return true;
 }
 const char* const FAILED = "The files could not be copied. Check the USB drive and try again.";
 
 // ---- the game
 #define DISC PS3_USRDIR "/disc"
 const char* const CHECKED = "/checked.txt";  // in the game's folder: all of it was looked at once
+const char* const COPIED = "/copied.txt";  // in a copy that is not done: its files that are, each with the check number of what was read
+Wanted copied(const std::string& dir) {
+    Wanted all; char line[512]; if (FILE* f = fopen((dir + COPIED).c_str(), "r")) {
+        while (fgets(line, sizeof line, f)) { char* n = strchr(line, '\n'); if (!n || n - line < 10) break; *n = 0; all[line + 9] = uint32_t(strtoul(line, nullptr, 16)); }
+        fclose(f);
+    }
+    return all;
+}
 void mark(const std::string& dir) { if (FILE* f = fopen((dir + CHECKED).c_str(), "w")) fclose(f); }
 // Files that are not what the disc has. A level that needs a damaged one would load forever, so it is said now.
 bool playAnyway(const std::vector<std::string>& bad) {
@@ -240,31 +276,36 @@ bool copyGame(const std::string& from, const Wanted& wanted, Content& content) {
     ps3_log("[import] the game's files are on USB: %u, %u MB\n", unsigned(files.size()), unsigned(bytes >> 20));
     const std::string to = DISC ".part";  // takes its name when all of it is there
     char* piece = static_cast<char*>(memalign(128, PIECE));
-    uint64_t part = 0; bool ok = piece != nullptr, fits; std::vector<std::string> bad;
+    uint64_t part = 0; bool ok = piece != nullptr, fits; std::vector<std::string> bad; std::string why = FAILED; unsigned had = 0;
     {
         Bar bar("Copying the game to the console. This is only done once.\nLeave the USB drive plugged in.", bytes);
         settle();  // the window is there before the slow part: a full disk takes long to say how much is free
         for (const File& f : files) part += uint64_t(std::max<int64_t>(sizeOf(to + f.path), 0));  // left by a copy that was cut off: written over
         fits = room() + part >= bytes + SPARE;
         if (fits) { mkdir(to.c_str(), 0777); for (const std::string& f : folders) { mkdir((to + f).c_str(), 0777); show(); } }
+        const Wanted before = copied(to);
         if (fits) for (const File& f : files) {
-            Sum sum; if (!(ok = ok && copy({from + f.path, f.size}, to + f.path, piece, bar, sum))) { ps3_log("[import] stopped at %s\n", f.path.c_str()); break; }
-            const auto w = wanted.find(f.path); if (w != wanted.end() && w->second != sum.value()) { ps3_log("[import] not as on the disc: %s\n", f.path.c_str()); bad.push_back(f.path); }
+            if (!ok) break;
+            const auto w = wanted.find(f.path), b = before.find(f.path);
+            if (b != before.end() && (w == wanted.end() || w->second == b->second) && kept(to + f.path, f.size, b->second, piece, bar)) { had++; continue; }
+            Sum sum; if (!(ok = copy({from + f.path, f.size}, to + f.path, piece, bar, sum, why))) { ps3_log("[import] stopped at %s\n", f.path.c_str()); break; }
+            if (w != wanted.end() && w->second != sum.value()) { ps3_log("[import] not as on the disc: %s\n", f.path.c_str()); bad.push_back(f.path); }
+            if (FILE* l = fopen((to + COPIED).c_str(), "a")) { fprintf(l, "%08x %s\n", unsigned(sum.value()), f.path.c_str()); fclose(l); }
         }
     }
-    free(piece);
+    free(piece); if (had) ps3_log("[import] %u files were there already\n", had);
     if (!fits) { enough(bytes - std::min(part, bytes)); return false; }
     if (ok && !bad.empty() && !playAnyway(bad)) return false;
-    if (ok) mark(to);
+    if (ok) { remove((to + COPIED).c_str()); mark(to); }
     const std::string old = DISC ".old" + std::to_string(unsigned(ticks() / TICKS)); const bool damaged = kind(DISC) == GOOD;
     if (ok && isFolder(DISC)) rename(DISC, old.c_str());  // not a game that can be played
-    ok = ok && !rename(to.c_str(), DISC);
+    if (ok && rename(to.c_str(), DISC)) { why = "The copied files could not be put in place, error " + std::to_string(errno) + ". Restart the console and try again."; ps3_log("[import] cannot rename: %d\n", errno); ok = false; }
     ps3_log("[import] the game %s\n", ok ? "was copied" : "could not be copied");
     if (ok && damaged) {  // the damaged one, which this copy replaces: only the disc's own files, and the folders that are empty then
         for (const File& f : files) remove((old + f.path).c_str());
         remove((old + CHECKED).c_str()); for (size_t i = folders.size(); i--;) rmdir((old + folders[i]).c_str()); rmdir(old.c_str());
     }
-    if (!ok) ask(FAILED, false);
+    if (!ok) ask(why.c_str(), false);
     return ok;
 }
 
@@ -356,7 +397,7 @@ bool take(const Version& v, const std::vector<Piece>& all, const std::string& fr
     uint64_t bytes = 0, there = 0; for (const Piece& p : all) { bytes += p.size; there += uint64_t(std::max<int64_t>(sizeOf(PACKS + p.path), 0)); }
     if (!from.empty() && room() + there < bytes + SPARE) { enough(bytes - std::min(there, bytes)); return false; }
     char* piece = static_cast<char*>(memalign(128, PIECE)); if (!piece) return false;
-    std::string bad; bool ok = true;
+    std::string bad, why = FAILED; bool ok = true;
     {
         const std::string say = from.empty() ? "Checking the files of " + v.name + ". This is only done once." : "Copying " + v.name + " to the console. This is only done once.\nLeave the USB drive plugged in.";
         Bar bar(say.c_str(), bytes); if (!from.empty()) mkdir(PACKS, 0777);
@@ -369,14 +410,15 @@ bool take(const Version& v, const std::vector<Piece>& all, const std::string& fr
             } else {
                 if (sizeOf(from + p.path) != int64_t(p.size)) { bad = p.path; break; }  // before anything is written over
                 folders(PACKS, p.path);
-                if (!(ok = copy({from + p.path, p.size}, PACKS + p.path, piece, bar, sum))) break;
+                if (kept(PACKS + p.path, p.size, p.sum, piece, bar)) continue;
+                if (!(ok = copy({from + p.path, p.size}, PACKS + p.path, piece, bar, sum, why))) break;
             }
             if (sum.value() != p.sum) { bad = p.path; break; }
         }
     }
     free(piece);
     ps3_log("[import] the pack: %s %s\n", ok && bad.empty() ? "whole" : ok ? "not the one this is made for:" : "could not be copied", bad.c_str());
-    if (!ok) ask(FAILED, false);
+    if (!ok) ask(why.c_str(), false);
     else if (!bad.empty() && !from.empty()) ask(("This is another version of " + v.name + ", or a file is damaged:\n\n" + bad.substr(0, 80) + "\n\nThis program needs: " + v.about).c_str(), false);
     ok = ok && bad.empty(); if (ok) { if (FILE* f = fopen(checked(v).c_str(), "w")) fclose(f); unlink(begun(v).c_str()); }
     return ok;

@@ -103,3 +103,10 @@ void SocketSelector::clear() { m_impl->all.clear(); }
 bool SocketSelector::wait(Time t) { for (auto& p : m_impl->all) p.revents = 0; return poll(m_impl->all.data(), m_impl->all.size(), t == Time::Zero ? -1 : int(t.asMilliseconds())) > 0; }
 bool SocketSelector::isReady(Socket& s) const { const auto h = s.getNativeHandle(); for (auto& p : m_impl->all) if (p.fd == h) return p.revents & POLLIN; return false; }
 }
+
+// A player with several network adapters can choose the one a match goes out of. A PS3 has one.
+#include "Common/NetworkAdapter.h"
+namespace Common::NetworkAdapter {
+std::optional<Adapter> Find(const std::string&) { return std::nullopt; }
+bool SendFrom(NativeSocket, const Adapter&, bool) { return false; }
+}

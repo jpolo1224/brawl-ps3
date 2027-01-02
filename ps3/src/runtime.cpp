@@ -40,7 +40,7 @@ void readTables() {
     const uint32_t* m = T.slot + T.slots; s_modules.resize(*m++);
     for (game::Module& e : s_modules) {
         std::memcpy(e.name, m, 28); m += 7; e.id = m[0]; e.image = m[1]; e.bss = m[2]; e.bss_size = m[3]; e.fixed = m[4]; e.sum = m[5]; e.sections = m[6]; m += 7;
-        std::memcpy(e.at, m, sizeof e.at); m += 24; e.stays = *m++ != 0;
+        std::memcpy(e.at, m, sizeof e.at); m += sizeof e.at / 4; e.stays = *m++ != 0;
     }
     s_rest = m;
 }
@@ -75,7 +75,8 @@ bool ps3_map_memory() {
     uint32_t got = 0;
     // 512 MB of addresses that start at a multiple of 2 GB: only 0x80000000 fits
     { lv2syscall4(330, 0x20000000, 0x400 | 0xF, 0x80000000u, uint64_t(uintptr_t(&got))); if (int32_t(p1) || got != 0x80000000u) { ps3_log("[ps3] no addresses at 0x80000000: %x, got %x\n", unsigned(p1), unsigned(got)); return false; } }
-    return share(0x80000000u, (RAM_END - 0x80000000u) + (2u << 20)) /* the last two are for counting: ps3_report_counts */ && share(0x90000000u, 64u << 20) && share(0x9C000000u, 6u << 20);  // the last: gx_front.cpp
+    return share(0x80000000u, (RAM_END - 0x80000000u) + (2u << 20)) /* the last two are for counting: ps3_report_counts */ && share(0x90000000u, 64u << 20) && share(0x9C000000u, 6u << 20)
+        && share(0x8D000000u, 1u << 20) && share(0x8D200000u, 1u << 20) && (std::memset(ram(0x8D000000u), 1, 1u << 20), std::memset(ram(0x8D200000u), 1, 1u << 20), true);  // MARKS: nothing is put by  // the last: gx_front.cpp
 }
 // The word at every place the game's code can jump to holds where that code went.
 bool ps3_is_place(uint32_t a) {
@@ -216,7 +217,7 @@ static float unpack(uint32_t a, unsigned type, int scale) {
     return std::ldexp(v, -scale);
 }
 static void pack(uint32_t a, double v, unsigned type, int scale) {
-    if (type < 4) { at<float>(a) = float(v); return; }
+    note(a, 4); if (type < 4) { at<float>(a) = float(v); return; }
     v = std::ldexp(v, scale);
     const double lo = type == 6 ? -128 : type == 7 ? -32768 : 0, hi = type == 4 ? 255 : type == 5 ? 65535 : type == 6 ? 127 : 32767;
     const int n = v != v ? int(hi) : int(v < lo ? lo : v > hi ? hi : v);
@@ -231,7 +232,7 @@ static void paired(CpuContext* c, uint32_t a, unsigned reg, unsigned g, bool one
     else { pack(a, c->fpr[reg], type, scale); if (!one) pack(a + step, second, type, scale); }
 }
 static uint32_t rd(uint32_t a, unsigned n) { if (a >> 25 == 0xCC000000u >> 25) return hw_read(a, n); a = cached(a); return n == 4 ? at(a) : n == 2 ? at<uint16_t>(a) : at<uint8_t>(a); }
-static void wr(uint32_t a, uint32_t v, unsigned n) { if (a >> 25 == 0xCC000000u >> 25) { hw_write(a, v, n); return; } a = cached(a); if (n == 4) at(a) = v; else if (n == 2) at<uint16_t>(a) = uint16_t(v); else at<uint8_t>(a) = uint8_t(v); }
+static void wr(uint32_t a, uint32_t v, unsigned n) { if (a >> 25 == 0xCC000000u >> 25) { hw_write(a, v, n); return; } a = cached(a); note(a, n); if (n == 4) at(a) = v; else if (n == 2) at<uint16_t>(a) = uint16_t(v); else at<uint8_t>(a) = uint8_t(v); }
 extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
     if (i >= T.traps) ps3_fatal("unknown instruction number %u", unsigned(i));
     const uint32_t pc = T.trap[2 * i], w = T.trap[2 * i + 1];
@@ -273,7 +274,7 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
             case 36: wr(e, v, 4); break; case 38: wr(e, v, 1); break; case 44: wr(e, v, 2); break;
             case 48: { uint32_t t = rd(e, 4); float f; std::memcpy(&f, &t, 4); c->fpr[d] = at<double>(PS1 + 8 * d) = f; break; }
             case 52: { float f = float(c->fpr[d]); uint32_t t; std::memcpy(&t, &f, 4); wr(e, t, 4); break; }
-            case 50: c->fpr[d] = at<double>(cached(e)); break; case 54: at<double>(cached(e)) = c->fpr[d]; break;
+            case 50: c->fpr[d] = at<double>(cached(e)); break; case 54: note(cached(e), 8); at<double>(cached(e)) = c->fpr[d]; break;
         }
         return;
     }
@@ -288,10 +289,11 @@ extern "C" void ps3_trap_dispatch(uint32_t i, CpuContext* c) {
     }
     if (op == 31 && (x == 533 || x == 597 || x == 661 || x == 725)) {  // a row of bytes, as many as the instruction or a register says
         const bool reg = x == 533 || x == 661; const uint32_t e = (a ? ra : 0) + (reg ? rb : 0), n = reg ? c->xer & 0x7F : b ? b : 32;
+        if (x >= 600) note(e, n);
         for (uint32_t k = 0; k < n; k++) { const uint32_t r = (d + k / 4) & 31, s = 24 - 8 * (k & 3); if (x < 600) c->gpr[r] = (k & 3 ? c->gpr[r] : 0) | uint32_t(at<uint8_t>(e + k)) << s; else at<uint8_t>(e + k) = uint8_t(c->gpr[r] >> s); }
         return;
     }
-    if ((op == 31 || op == 4) && x == 1014) { std::memset(ram(((a ? ra : 0) + rb) & ~31u), 0, 32); return; }
+    if ((op == 31 || op == 4) && x == 1014) { note(((a ? ra : 0) + rb) & ~31u, 32); std::memset(ram(((a ? ra : 0) + rb) & ~31u), 0, 32); return; }
     if (op == 31 && x == 467) { kernel_decrement(c->gpr[d]); return; }
     if (op == 31 && (x == 210 || x == 242 || x == 310 || x == 438)) return;  // segment registers: nothing here uses them
     if (op == 31 && (x == 595 || x == 659)) { c->gpr[d] = 0; return; }

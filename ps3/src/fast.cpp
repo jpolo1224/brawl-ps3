@@ -9,15 +9,18 @@
 #include <cstdint>
 #include <cstring>
 
+#ifdef FAST_TEST
+#define note(a, n) ((void)0)   // tools/lift: nothing is taken back there
+#endif
 namespace {
 using W = uint32_t __attribute__((may_alias));
 
 // The game copies byte by byte, from the end when the target lies above the source
-uint32_t copyOver(uint32_t to, uint32_t from, uint32_t n) { std::memmove(ram(to), ram(from), n); return to; }
+uint32_t copyOver(uint32_t to, uint32_t from, uint32_t n) { note(to, n); std::memmove(ram(to), ram(from), n); return to; }
 
 // Fills memory. Whole lines of 128 bytes are made in the cache, without reading first what they held
 uint32_t fillWith(uint32_t to, uint32_t with, uint32_t n) {
-    uint8_t* d = ram(to); const uint32_t v = (with & 255) * 0x01010101u;
+    note(to, n); uint8_t* d = ram(to); const uint32_t v = (with & 255) * 0x01010101u;
     if (n >= 16) {
         while (uintptr_t(d) & 3) { *d++ = uint8_t(v); n--; }
         while (uintptr_t(d) & 15 && n >= 4) { *reinterpret_cast<W*>(d) = v; d += 4; n -= 4; }
