@@ -204,11 +204,13 @@ bool handle(uint32_t r, int32_t& result) {
     }
     result = INVALID; return true;
 }
+std::atomic<bool> s_discWaits{false};
 void* work(void* q) {
     Queue& queue = *static_cast<Queue*>(q);
     for (;;) {
         uint32_t r = 0; { Hold h; if (!queue.list.empty()) { r = queue.list.front(); queue.list.pop_front(); } }
         if (!r) { lv2syscall2(92, queue.bell, 0); continue; }
+        if (q == &s_disc) for (int i = 0; s_discWaits && i < 10000; i++) usleep(200);     // at most two seconds
         int32_t result; if (handle(r, result)) done(r, result);
     }
 }
@@ -239,6 +241,7 @@ void makeSettings() {
 }
 }
 
+void disc_waits(bool on) { s_discWaits = on; }     // the disc does not answer until it is told to (rewind_sound.cpp)
 uint32_t ipc_read(uint32_t r) { Hold h; return r == 0 ? s_msg : r == 1 ? s_enable | s_ack | s_reply : r == 2 ? s_arm : 0; }
 bool ipc_wants() { return (s_reply && s_enable & 0x10) || (s_ack && s_enable & 0x20); }
 void ipc_write(uint32_t r, uint32_t v) {

@@ -6,6 +6,7 @@
 #include "game_image.h"
 #include "ps3_runtime.h"
 #include "rewind.h"
+#include "ios.h"
 namespace {
 constexpr unsigned FRAMES = 16, A_FRAME = 24, SOUNDS = 48;
 struct Sound { uint32_t id, sound, handle, age; };
@@ -40,9 +41,13 @@ uint32_t loading() {
     return n;
 }
 }
+bool rewind_voice(uint32_t a) { return passing && rewind_holds(a); }
 // A sound is about to get its memory. 0: as always, 1: none, it has sounded already; else the one that still plays from before
 uint32_t rewind_sound(const CpuContext& c) {
     const uint32_t id = c.gpr[8], handle = c.gpr[28]; if (!passing || !main_thread(c)) return 0;
+    // The trophy that talks brings a player of its own for its voice, in memory that is put back: the sound's thread would go on with
+    // what is no longer there. Nothing in the match asks for the voice, so while frames are played again it stays silent
+    if (rewind_voice(c.gpr[27])) return 1;
     player = c.gpr[27]; if (first) return 0;
     for (uint32_t i = 0; i < earlier.count; i++) {
         if (earlier.at_[i].id != id) continue;
@@ -68,6 +73,17 @@ void rewind_sounds_reset() { std::memset(played, 0, sizeof played); std::memset(
 void rewind_sounds_begin(uint32_t frame) {
     List& l = played[frame % FRAMES]; first = int32_t(frame - newest) > 0; earlier.count = 0; if (first) newest = frame; else if (l.frame == frame) earlier = l;
     fresh.frame = frame; fresh.count = 0; passing = true; s_waits = 0;
+}
+// Before rewinding begins, in the countdown, the match's first items load. Where a file ends up in the items' memory depends on what
+// came before it, and that decides much later whether there is room for the next one: every machine has to come to the same. On a
+// PC the first read from the disc takes longer than the game needs to ask for all of them, so the disc does not answer here
+// either until frame 13; from then on, and before, what was asked for is there before the next frame.
+bool rewind_files(CpuContext& c, bool on) {
+    static bool looked, held; static unsigned waits; const uint32_t frame = on ? word(0x901812A4u) : 0;
+    const bool hold = frame >= 2 && frame < 13; if (hold != held) disc_waits(held = hold);
+    if (!on || hold || waits >= 600 || !loading()) { if (waits >= 600) ps3_log("[rewind] a file in the countdown takes too long\n"); looked = false; waits = 0; return false; }
+    if (!looked) { looked = true; c.gpr[3] = word(0x8059FFF4u); c.pc = host_place(0x80022F84u); return true; }   // hands requests on, and lets go of what is done
+    looked = false; waits++; c.pc = host_place(game::NEXT_PICTURE); return true;
 }
 // After a frame. True: the game has to run a function of its own first, which is in c, and comes back to where it was
 bool rewind_calls(CpuContext& c, unsigned* waits) {

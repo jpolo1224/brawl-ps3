@@ -11,7 +11,7 @@
 #include <unistd.h>
 #include <memory>
 
-extern "C" void ps3_call_game(uint32_t address, CpuContext*); extern bool ps3_one_step;  // frames.cpp: a test match
+bool frames_in_match(); extern "C" void ps3_call_game(uint32_t address, CpuContext*); extern bool ps3_one_step;  // frames.cpp: a test match
 namespace {
 constexpr uint32_t PLUGIN = 20560, START = 0x827F0000u;
 const game::Module* s_module; bool s_on;
@@ -34,6 +34,7 @@ bool top(CpuContext& c) {
     if (rewind_net(c.gpr[1])) { if (rewind_net_calls(c)) { c.lr = host_place(TOP); return true; } }
     else if (rewind_top(c)) { c.lr = host_place(TOP); return true; } else if (rewind_again()) return goes_on(c);
     if (!s_on) return goes_on(c);
+    if (rewind_files(c, !rewind_net(c.gpr[1]) && online_drives() && frames_in_match())) { c.lr = host_place(TOP); return true; }
     uint32_t target = 0;
     switch (online_top(state(c), &target)) {
     case ONLINE_SKIP: c.lr = host_place(END); c.pc = host_place(game::NEXT_PICTURE); return true;  // the game's other threads go on meanwhile
@@ -79,6 +80,11 @@ template <uint32_t BEHIND> bool sound(CpuContext& c) { const uint32_t s = rewind
 bool sound_begins(CpuContext& c) { rewind_sound_begins(c); return goes_on(c); }
 bool sound_stops(CpuContext& c) { return rewind_sound_stays(c) ? false : goes_on(c); }
 STOP(13, "SoundSequence", sound<game::STOP_TO[0]>); STOP(14, "SoundStream", sound<game::STOP_TO[1]>); STOP(15, "SoundWave", sound<game::STOP_TO[2]>); STOP(16, "SoundBegins", sound_begins); STOP(17, "SoundStops", sound_stops);
+// The players of sounds that want to hear when sounds go from memory are in a list of the program's own, which is not put back. The
+// trophy's one, which has no sounds then, stays out of it, and what never went in does not come out
+bool player_listed(CpuContext& c) { return rewind_voice(c.gpr[4]) ? false : goes_on(c); }
+bool player_leaves(CpuContext& c) { return at(c.gpr[4]) ? goes_on(c) : false; }
+STOP(19, "PlayerListed", player_listed); STOP(20, "PlayerLeaves", player_leaves);
 STOP(18, "Drawing", drawing); STOP(11, "DrawingBegins", drawing_begins); STOP(12, "DrawingEnds", drawing_ends);
 }
 bool online_on() { return s_on; }

@@ -85,7 +85,7 @@ constexpr uint32_t WAITS[] = {0x801D93A0u, 0x801D93F4u, 0x801D9448u, 0x801D9584u
 // plug-in for it), made like the waits: the head of the main loop, two places where it settles how many frames to run, where its
 // frame counter is kept, its end; where the controllers have been read and where that thread goes round; where a match and its
 // stage begin. And the function that waits for the next picture
-constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u, 0x80071118u, 0x806BF3A4u, 0x80023AE4u, 0x80023C70u, 0x801C9AACu, 0x801C9B54u, 0x801C9BFCu, 0x801C9C78u, 0x801BC684u, 0x8001789Cu}, NEXT_PICTURE = 0x801E892Cu;
+constexpr uint32_t STOPS[] = {0x800171B4u, 0x800172D0u, 0x8001730Cu, 0x80017504u, 0x80017508u, 0x80029468u, 0x8002BA84u, 0x809435F0u, 0x80949C20u, 0x80071118u, 0x806BF3A4u, 0x80023AE4u, 0x80023C70u, 0x801C9AACu, 0x801C9B54u, 0x801C9BFCu, 0x801C9C78u, 0x801BC684u, 0x8001789Cu, 0x801BE8A0u, 0x801BE8D0u}, NEXT_PICTURE = 0x801E892Cu;
 constexpr uint32_t STOP_TO[] = {0x801C9AB0u, 0x801C9B58u, 0x801C9C00u, 0x801C9C70u, 0x80022F84u};   // where the game may go on behind a stop (rewind_sound.cpp)
 constexpr uint32_t MAKE_JPEG = 0x8026045Cu;  // begins to make a JPEG of a picture in memory: it stops there for us too, in both programs
 constexpr uint32_t WAIT_SKIP = 16;  // bytes of ours in front of the loop's own first instruction

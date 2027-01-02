@@ -77,6 +77,9 @@ void find() {
     }
     if (inRam(groups, 4) && word(groups) < 4096) add(groups, 4 + 8 * word(groups));
     for (auto& r : set_add) add(r[0], r[1]);
+    // The font of the trophy that talks: that it is made ready. Without it a frame that is played again leaves the font as it came from
+    // the disc, and the game reads its tables from anywhere
+    add(0x80497DCCu, 0x1C); add(0x805A017Cu, 4); add(0x805A0190u, 1);
     std::sort(s_set.begin(), s_set.end(), [](const Span& a, const Span& b) { return a.from < b.from; });
     std::vector<Span> one; for (const Span& s : s_set) if (!one.empty() && one.back().to >= s.from) one.back().to = std::max(one.back().to, s.to); else one.push_back(s);
     s_set.swap(one); for (auto& r : set_less) less(s_set, r[0], r[0] + r[1]);
@@ -245,6 +248,11 @@ bool rewind_net(uint32_t sp) { s_sp = sp; return s_net; }
 void rewind_net_frame() { if (s_net && s_passing) rewind_sounds_begin(uint32_t(s_numbers[s_sim % KEEP] + 1)); }
 bool rewind_net_calls(CpuContext& c) { return s_net && rewind_calls(c, &s_waited); }
 
+bool rewind_holds(uint32_t a) {
+    const auto it = std::upper_bound(s_set.begin(), s_set.end(), a, [](uint32_t x, const Span& s) { return x < s.from; }); if (it != s_set.begin() && a < it[-1].to) return true;
+    for (const Span& s : s_near) if (a >= s.from && a < s.to) return true;
+    return false;
+}
 bool rewind_again() { return s_again; }
 void rewind_hide(bool on) { hide(on && (s_again || s_unseen)); }
 bool rewind_unseen() { return s_again || s_unseen; }
