@@ -603,6 +603,9 @@ int vtx_build_spu_job(const GXCPRegs *cp, unsigned vat, u32 stream_addr,
             GXCompFormat fmt = (GXCompFormat)BITS(greg, k_tex_fmt_lsb[n], 3);
             unsigned cnt = BITS(greg, k_tex_elem_lsb[n], 1) ? 2u : 1u;
             int sf = spu_fmt(fmt);
+            if (n >= 6u) {   /* no corner of ours holds the last two: step over them, and eight pairs, as some stages have, still fit a job */
+                vsize += type == GX_ATTR_DIRECT ? cnt * gx_component_size(fmt) : type == GX_ATTR_INDEX8 ? 1u : 2u; continue;
+            }
             if (sf < 0 || ADD_ATTR() < 0) return -1;
             AT->kind = (u8)(SVA_TEX0 + n); AT->fmt = (u8)sf;
             AT->count = (u8)cnt;

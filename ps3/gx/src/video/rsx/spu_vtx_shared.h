@@ -20,7 +20,7 @@
 
 #include <stdint.h>
 
-#define SPU_VTX_MAX_ATTRS   10
+#define SPU_VTX_MAX_ATTRS   11        /* both matrix numbers, position, normal, a colour and six texture places */
 #define SPU_VTX_RING        64        /* jobs in flight; power of two */
 #define SPU_VTX_MAX_VERTS   512       /* per job; larger draws stay on PPU */
 #define SPU_VTX_MAX_WINDOW  (64*1024) /* per-attr indexed-array DMA window */
@@ -134,11 +134,11 @@ typedef struct {
                                       * within the draw (a run is split
                                       * across consumers)                     */
     uint32_t pad_run;
-} SpuVtxJob;                         /* 312 + 24 = 336 */
+} SpuVtxJob;                         /* 344 + 32 = 376 */
 
 typedef struct {
     SpuVtxJob job;
-    uint8_t   pad[384 - 336];
+    uint8_t   pad[384 - 376];
 } SpuVtxJobSlot;                     /* 384 = 3 whole 128-byte lines */
 
 /* One RenderVertex (gx_render.c): pos f32[3], col u8[4], nrm f32[3], pad,

@@ -51,7 +51,7 @@ void gx_keep_display(uint32_t, unsigned, unsigned);
 void spu_vtx_join(void);
 void rsx_ring_release(void);
 extern unsigned long long g_spu_join_ticks, g_ring_wait_ticks, g_flip_wait_ticks;
-extern uint64_t g_ring_wraps, g_kept_single, g_kept_hits, g_kept_made, g_kept_changed, g_kept_full, g_spu_jobs, g_spu_signals;
+extern uint64_t g_ring_wraps, g_kept_away, g_kept_single, g_kept_hits, g_kept_made, g_kept_changed, g_kept_full, g_spu_jobs, g_spu_signals;
 extern uint64_t g_ppu_draws, g_ppu_verts, g_spu_too_big;
 extern uint32_t g_keep_used, g_cuts_known, g_cuts_made;
 void gx_render_texture_cost(char* out, unsigned n);
@@ -308,7 +308,7 @@ inline bool sameMasked(uint32_t mask, uint32_t w) {
 // Where the strips of a shape in a display list end. To find that, the head of every strip has to be looked at, and on a PS3
 // each lies in a line of memory of its own. So it is kept until the list's memory changes; the head of
 // the last strip, next to what is read afterwards anyway, is compared as well, and now and then all is read again.
-struct alignas(64) Kept { uint32_t at, limit, bytes, prims, corners, index, seq, made, last, word; uint16_t size; uint8_t vat, op; };
+struct alignas(64) Kept { uint32_t at, limit, bytes, prims, corners, index, seq, made, last, word; uint16_t size; uint8_t vat, op; uint32_t used; };
 constexpr uint32_t KEPT = 4096; alignas(128) Kept s_kept[KEPT]; uint32_t s_picture = 0; uint64_t s_keptHits, s_keptMade, s_keptWrong;
 
 // Reads whole commands; what is left of one that has not arrived in full waits for the next turn.
@@ -332,8 +332,11 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
             if (have < total) break;
             if (list && count && joinable(op)) {  // the strips of one shape go over together
                 const uint32_t where = uint32_t(uintptr_t(p)), limit = uint32_t(end - p), now = dirty_seq();
-                Kept& e = s_kept[(where >> 5) * 2654435761u >> 20];
-                const bool known = e.at == where && e.limit == limit && e.size == size && e.vat == vat && e.op == op;
+                // Two places, side by side in one line of memory; the one not used for longer goes. With one, a stage of 900 shapes had 200 that pushed each other out in every picture.
+                Kept* const two = &s_kept[((where >> 5) * 2654435761u >> 21) * 2];
+                const auto is = [&](const Kept& e) { return e.at == where && e.limit == limit && e.size == size && e.vat == vat && e.op == op; };
+                Kept& e = is(two[0]) ? two[0] : is(two[1]) || int32_t(two[1].used - two[0].used) < 0 ? two[1] : two[0];
+                const bool known = is(e); e.used = s_picture;
                 bool right = known && s_picture - e.made < 256 + (where >> 5 & 63);
                 if (right && e.seq != now) { if (dirty_since(where, e.bytes, e.seq)) right = false; else e.seq = now; }
                 if (right && rd<uint32_t>(p + e.last) != e.word) { right = false; s_keptWrong++; }
@@ -349,7 +352,7 @@ size_t parse(const uint8_t* const start, size_t n, bool list) {
                         head = q; q += t2; stop = q; prims++; corners += c2; index += i2;
                     }
                     if (known && s_picture - e.made >= 256 && e.bytes != uint32_t(stop - p)) s_keptWrong++;  // changed, and nobody said so
-                    e = {where, limit, uint32_t(stop - p), prims, corners, index, now, s_picture, uint32_t(head - p), size >= 1 ? rd<uint32_t>(head) : 0, uint16_t(size), uint8_t(vat), op}; s_keptMade++;
+                    e = {where, limit, uint32_t(stop - p), prims, corners, index, now, s_picture, uint32_t(head - p), size >= 1 ? rd<uint32_t>(head) : 0, uint16_t(size), uint8_t(vat), op, s_picture}; s_keptMade++;
                 }
                 if (prims > 1) { if (!s_skip.now && !s_hidden) mkw_sink_draw_run(nullptr, vat, p, uint32_t(stop - p), prims, corners, index, size); s_draws += prims; p = stop; continue; }
             }
@@ -496,6 +499,7 @@ void housekeeping() {
         { static uint64_t w[10]; double d[10]; for (unsigned i = 0; i < 10; i++) { const uint64_t v = g_small_no[i / 5][i % 5]; d[i] = n ? double(v - w[i]) / double(n) : 0.0; w[i] = v; }
           for (unsigned i = 0; i < 10; i += 5) ps3_log("[gx] small shapes %s that go alone, a picture: kind %.0f, joints %.0f, textures placed by corners %.0f, by directions %.0f, else %.0f\n", i ? "the game writes" : "out of lists", d[i], d[i + 1], d[i + 2], d[i + 3], d[i + 4]); }
         { static uint64_t was; if (n) ps3_log("[gx] single shapes drawn as they were: %.1f a picture\n", double(g_kept_single - was) / double(n)); was = g_kept_single; }
+        { static uint64_t was; if (n) ps3_log("[gx] shapes beyond the edge, not drawn: %.1f a picture\n", double(g_kept_away - was) / double(n)); was = g_kept_away; }
         { char line[300]; unsigned at = 0; line[0] = 0; for (auto& x : g_small_xf) if (x.n && n && at + 24 < sizeof line) at += unsigned(snprintf(line + at, sizeof line - at, " %x %.1f", unsigned(x.at), double(x.n) / double(n)));
           std::memset(g_small_xf, 0, sizeof g_small_xf); ps3_log("[gx] matrix memory that ended a shared draw, each with how often a picture:%s\n", line); }
         { static uint32_t was[256]; char line[200]; unsigned at = 0; line[0] = 0; uint32_t d[256]; for (unsigned i = 0; i < 256; i++) { d[i] = g_bp_by[i] - was[i]; was[i] = g_bp_by[i]; }

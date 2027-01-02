@@ -5574,6 +5574,7 @@ typedef struct {
     u32 io_off, idx_off, room_v, room_i;
     u32 vtot, itot, first_pos;
     u8  first_op, ready, fails, nr;
+    u8  boxed; f32 mid[3], half[3];     /* the box its positions lie in */
     struct { u32 a, len; } r[KEPT_RANGES];
     u32 at[8], word[8];
 } RunKept;
@@ -5705,6 +5706,7 @@ static int kept_room(RunKept *e, u32 vtot, u32 itot)
     return 0;
 }
 
+static void kept_box(RunKept *e, const SpuVtxAttr *t, u32 first, u32 last);
 /* Which memory the shape is made of: its commands and, for each array, the
  * elements between the lowest and the highest index in them. */
 static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
@@ -5735,19 +5737,71 @@ static void kept_ranges(RunKept *e, const SpuVtxJob *j, u32 vsize)
         }
         pos += 3u + n * vsize;
     }
-    e->nr = 0;
+    e->nr = 0; e->boxed = 0;
     e->r[e->nr].a = e->cmd; e->r[e->nr++].len = e->bytes;
     for (a = 0; a < na; a++) {
         const SpuVtxAttr *t = &j->attr[a];
         if (t->mode == SVM_DIRECT || t->kind == SVA_PNMTXIDX || t->kind == SVA_TEXMTXIDX || mn[a] > mx[a]) continue;
         e->r[e->nr].a = (u32)t->array_ea + mn[a] * t->stride;
         e->r[e->nr++].len = (mx[a] - mn[a] + 1u) * t->stride;
+        if (t->kind == SVA_POS) kept_box(e, t, mn[a], mx[a]);
     }
     for (i = 0; i < 8u; i++) {
         const u32 k = i % e->nr, len = e->r[k].len;
         e->at[i] = len < 8u ? 0u : (e->r[k].a + (len - 8u) / 8u * i + 3u) & ~3u;
         if (e->at[i]) e->word[i] = mem_read32(e->at[i]);
     }
+}
+
+/* The box the shape's positions lie in: of all the array's elements between the lowest and the highest it names, so it may
+ * be larger than the shape and never smaller. */
+static void kept_box(RunKept *e, const SpuVtxAttr *t, u32 first, u32 last)
+{
+    const u32 from = (u32)t->array_ea; const f32 scale = t->fmt == SVF_F32 ? 1.0f : 1.0f / (f32)(1u << (t->frac & 31u));
+    f32 lo[3] = { 0.0f, 0.0f, 0.0f }, hi[3] = { 0.0f, 0.0f, 0.0f };
+    u32 i, c;
+    e->boxed = 0;
+    if (!t->stride || last - first > 4096u) return;
+    for (i = first; i <= last; i++)
+        for (c = 0; c < t->count && c < 3u; c++) {
+            const u32 at = from + i * t->stride; f32 v;
+            switch (t->fmt) {
+            case SVF_U8:  v = (f32)mem_read8(at + c) * scale; break;
+            case SVF_S8:  v = (f32)(s8)mem_read8(at + c) * scale; break;
+            case SVF_U16: v = (f32)mem_read16(at + c * 2u) * scale; break;
+            case SVF_S16: v = (f32)(s16)mem_read16(at + c * 2u) * scale; break;
+            default: { union { u32 u; f32 f; } x; x.u = mem_read32(at + c * 4u); v = x.f; }
+            }
+            if (!(v > -1e9f && v < 1e9f)) return;
+            if (i == first || v < lo[c]) lo[c] = v;
+            if (i == first || v > hi[c]) hi[c] = v;
+        }
+    for (c = 0; c < 3u; c++) { e->mid[c] = (lo[c] + hi[c]) * 0.5f; e->half[c] = (hi[c] - lo[c]) * 0.5f; }
+    e->boxed = 1;
+}
+
+/* Whether all of the box lies beyond one side of the picture: then nothing of the shape can be seen, and all that leads up
+ * to a draw is saved. A stage of a thousand pieces shows a part of them at a time. What cannot be told is drawn. */
+u64 g_kept_away;
+static int kept_away(const GXState *g, const RunKept *e)
+{
+    const f32 *const m = (const f32 *)&g->xf.mem[(g->xf.mem[0x1018] & 0x3Fu) * 4u], *const p = g->xf.projection;
+    f32 at[3], ax[3], ay[3], az[3]; unsigned i, side;
+    if (!e->boxed) return 0;
+    for (i = 0; i < 3u; i++) {
+        const f32 *const r = m + i * 4u;
+        at[i] = r[0] * e->mid[0] + r[1] * e->mid[1] + r[2] * e->mid[2] + r[3];
+        ax[i] = r[0] * e->half[0]; ay[i] = r[1] * e->half[1]; az[i] = r[2] * e->half[2];
+    }
+    for (side = 0; side < 4u; side++) {
+        /* inside is n . place + d >= 0 */
+        const f32 sign = side & 1u ? 1.0f : -1.0f, *const q = p + (side & 2u); const unsigned c = side >> 1;
+        const f32 n = sign * q[0], nz = g->xf.projection_orthographic ? 0.0f : sign * q[1] - 1.0f, d = g->xf.projection_orthographic ? sign * q[1] + 1.0f : 0.0f;
+        const f32 dist = n * at[c] + nz * at[2] + d;
+        const f32 reach = __builtin_fabsf(n * ax[c] + nz * ax[2]) + __builtin_fabsf(n * ay[c] + nz * ay[2]) + __builtin_fabsf(n * az[c] + nz * az[2]);
+        if (dist + reach < -0.01f * (reach + __builtin_fabsf(dist)) - 0.001f) return 1;
+    }
+    return 0;
 }
 
 static void kept_begin(void)
@@ -5861,6 +5915,7 @@ static void run_issue(void *ctx, const GXState *g, unsigned vat, u32 cmd_addr,
             } else if (s_tex_frame - kept->made < 64u + (kept->sig & 31u) || s_kept_verts >= KEPT_VERTS_A_PICTURE) {
                 g_kept_hits++;
                 s_kept_live += kept->vtot;
+                if (kept->nr && kept_away(g, kept)) { g_kept_away++; return; }
                 io_off = kept->io_off; idx_off = kept->idx_off;
                 vtot = kept->vtot; itot = kept->itot;
                 first_op = kept->first_op; first_pos = kept->first_pos;
