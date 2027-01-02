@@ -22,7 +22,7 @@
 #include <malloc.h>
 #include <string>
 #include <vector>
-extern "C" void dirty_mark(uint32_t, uint32_t);
+extern "C" void dirty_mark(uint32_t, uint32_t); extern "C" void* vram_memalign(uint32_t align, uint32_t bytes);
 uint64_t kernel_idle(); bool frames_in_match(); void gx_hide(bool);
 namespace {
 constexpr uint32_t NEXT = CTX + 0x920, LIST = CTX + 0x924, LAST = CTX + 0x928;
@@ -35,7 +35,8 @@ struct Edge { uint32_t line; uint8_t ours[128]; };              // a line that i
 std::vector<Span> s_set, s_near; std::vector<Edge> s_edges; uint32_t s_edgeBits[2048 / 32];
 uint8_t* s_rows; uint32_t* s_list; uint8_t* s_nearKept[KEEP]; uint32_t s_nearSize;
 struct Frame { uint32_t number, first, count, file, files; } s_frames[KEEP];
-constexpr uint32_t FILES = 40960; uint8_t* s_fileRows; uint32_t* s_fileList; uint32_t s_fileUsed, s_filesMost;   // lines that a file came over: note_file()
+constexpr uint32_t FILES = 40960, FAR = 81920;     // one change of a fighter in main memory; what goes beyond that lies with the graphics chip, slow to read
+uint8_t *s_fileRows, *s_farRows; uint32_t* s_fileList; uint32_t s_fileUsed, s_filesMost;   // lines that a file came over: note_file()
 bool s_open, s_passing, s_again, s_unseen; unsigned s_waited; uint32_t s_sim, s_now, s_lastBack, s_lost;
 bool s_net; int64_t s_numbers[KEEP]; uint32_t s_leave, s_leaveSize, s_sp;      // playing over the network: the session says when
 int s_wanted = -1, s_back, s_every, s_check;
@@ -46,6 +47,8 @@ inline void row(uint8_t* to, const uint8_t* from) {
     const Row a = vec_ld(0, from), b = vec_ld(16, from), c = vec_ld(32, from), d = vec_ld(48, from), e = vec_ld(64, from), f = vec_ld(80, from), g = vec_ld(96, from), h = vec_ld(112, from);
     vec_st(a, 0, to); vec_st(b, 16, to); vec_st(c, 32, to); vec_st(d, 48, to); vec_st(e, 64, to); vec_st(f, 80, to); vec_st(g, 96, to); vec_st(h, 112, to);
 }
+inline uint8_t* fileRow(uint32_t i) { return i < FILES ? s_fileRows + 128 * i : s_farRows + 128 * (i - FILES); }
+inline void farRow(uint8_t* to, const uint8_t* from) { for (int i = 0; i < 128; i += 16) vec_st(vec_ld(i, from), i, to); }    // no dcbz: graphics memory has no cache
 inline uint32_t edgeBit(uint32_t line) { return (line >> 7) * 2654435761u >> 21; }
 const Edge* edge(uint32_t line) {
     const uint32_t b = edgeBit(line); if (!(s_edgeBits[b >> 5] >> (b & 31) & 1)) return nullptr;
@@ -132,7 +135,7 @@ uint32_t back(uint32_t n, uint32_t to) {      // before frame `to`, whose own li
             if (const Edge* e = edge(l)) { for (int b = 0; b < 128; b++) if (e->ours[b]) ram(l)[b] = was[b]; } else row(ram(l), was);
             if (came) dirty_mark(l, 128);
         }
-        for (uint32_t i = 0; i < f.files; i++) { const uint32_t l = s_fileList[f.file + i]; row(ram(l), s_fileRows + 128 * (f.file + i)); dirty_mark(l, 128); }     // its pictures are others again
+        for (uint32_t i = 0; i < f.files; i++) { const uint32_t l = s_fileList[f.file + i]; row(ram(l), fileRow(f.file + i)); dirty_mark(l, 128); }     // its pictures are others again
         wantAgain(f);
     }
     nears(s_nearKept[n % KEEP], true); place(frame(n).first); s_fileUsed = frame(n).file; for (uint32_t k = n; k != to; k++) frame(k).number = ~0u;
@@ -176,7 +179,8 @@ bool open() {
     if (!s_rows) { s_rows = static_cast<uint8_t*>(memalign(128, 128 * ROOM)); s_list = static_cast<uint32_t*>(memalign(128, 4 * ROOM)); }
     for (auto& p : s_nearKept) { std::free(p); p = static_cast<uint8_t*>(memalign(128, s_nearSize)); if (!p) { s_wanted = 0; return false; } }
     if (!s_rows || !s_list) { ps3_log("[rewind] no memory\n"); s_wanted = 0; return false; }
-    if (!s_fileRows) { s_fileRows = static_cast<uint8_t*>(memalign(128, 128 * FILES)); s_fileList = static_cast<uint32_t*>(memalign(128, 4 * FILES)); if (!s_fileRows || !s_fileList) { std::free(s_fileRows); std::free(s_fileList); s_fileRows = nullptr; s_fileList = nullptr; ps3_log("[rewind] no memory for files\n"); } }
+    if (!s_fileRows) { s_fileRows = static_cast<uint8_t*>(memalign(128, 128 * FILES)); s_fileList = static_cast<uint32_t*>(memalign(128, 4 * (FILES + FAR))); if (!s_fileRows || !s_fileList) { std::free(s_fileRows); std::free(s_fileList); s_fileRows = nullptr; s_fileList = nullptr; ps3_log("[rewind] no memory for files\n"); } }
+    if (!s_farRows && s_fileRows && !(s_farRows = static_cast<uint8_t*>(vram_memalign(128, 128 * FAR)))) ps3_log("[rewind] no graphics memory for files\n");
     s_fileUsed = 0; place(0); for (Frame& f : s_frames) f = {~0u, 0, 0, 0, 0};
     s_lines = 0; eachLine([](uint32_t l, const uint8_t*) { mark(l) = 0; s_lines++; });
     rewind_sounds_reset(); s_open = true; s_sim = s_now = s_lastBack = 0; uint32_t size = 0; for (const Span& s : s_set) size += s.to - s.from;
@@ -190,11 +194,13 @@ struct Mean { double all; uint32_t n; float most; void add(uint64_t t) { const d
 // a place of their own. What was there has to come back: going back to before the change, the old fighter needs it
 void note_file(uint32_t a, uint32_t n) {
     if (!s_open || a - 0x80000000u >= 0x14000000u || !n) return;
+    const uint32_t most = s_farRows ? FILES + FAR : FILES;
     for (uint32_t l = a & ~127u, end = a + n; l < end; l += 128) {
         if (mark(l)) continue;
-        if (!s_fileRows || s_fileUsed == FILES || edge(l)) { note_line(l); continue; }
-        mark(l) = 1; s_fileList[s_fileUsed] = l; row(s_fileRows + 128 * s_fileUsed++, ram(l));
+        if (!s_fileRows || s_fileUsed >= most || edge(l)) { note_line(l); continue; }
+        mark(l) = 1; s_fileList[s_fileUsed] = l; (s_fileUsed < FILES ? row : farRow)(fileRow(s_fileUsed), ram(l)); s_fileUsed++;
     }
+    __asm__ volatile("sync" : : : "memory");
 }
 void note_line(uint32_t l) {
     const uint32_t i = at(LIST); if (i >= at(LAST)) return; mark(l) = 1; at(i) = l; at(LIST) = i + 4; uint8_t* const to = ram(at(NEXT)); at(NEXT) += 128; row(to, ram(l));
