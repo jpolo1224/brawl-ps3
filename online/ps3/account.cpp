@@ -35,7 +35,7 @@ Answer ask(const char* where, const Object* what, picojson::value& out) {
     curl_easy_setopt(c, CURLOPT_URL, (s_service + where).c_str()); curl_easy_setopt(c, CURLOPT_HTTPHEADER, h);
     curl_easy_setopt(c, CURLOPT_USERAGENT, "brawl-ps3/0.1"); curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(c, CURLOPT_PROTOCOLS, long(CURLPROTO_HTTPS)); curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);  // the password goes nowhere else
-    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L); curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L); curl_easy_setopt(c, CURLOPT_CAINFO, (s_folder + "../Sys/ca.pem").c_str());
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L); curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 2L); curl_easy_setopt(c, CURLOPT_CAINFO, (s_folder.substr(0, s_folder.rfind('/', s_folder.size() - 2)) + "/Sys/ca.pem").c_str());  // no ".." through a folder that may not be there
     curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L); curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, take); curl_easy_setopt(c, CURLOPT_WRITEDATA, &back);
 #ifdef __PS3__
@@ -44,7 +44,7 @@ Answer ask(const char* where, const Object* what, picojson::value& out) {
     if (what) { curl_easy_setopt(c, CURLOPT_POST, 1L); curl_easy_setopt(c, CURLOPT_POSTFIELDS, body.c_str()); curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(body.size())); }
     const CURLcode e = curl_easy_perform(c); long http = 0; curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &http); curl_slist_free_all(h); curl_easy_cleanup(c);
     if (e) {
-        a.code = "network"; a.text = e == CURLE_PEER_FAILED_VERIFICATION || e == CURLE_SSL_CACERT_BADFILE ? "The service could not prove who it is. Check the date of this console." : "The service could not be reached. Check the internet connection.";
+        a.code = "network"; a.text = e == CURLE_PEER_FAILED_VERIFICATION ? "The service could not prove who it is. Check the date of this console." : e == CURLE_SSL_CACERT_BADFILE ? "A file that is needed for a safe connection could not be read. Please install the game's package again." : "The service could not be reached. Check the internet connection.";
         a.text += " (" + std::to_string(int(e)) + ")"; return a;
     }
     std::string wrong = back.empty() ? std::string() : picojson::parse(out, back);

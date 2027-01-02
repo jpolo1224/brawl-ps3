@@ -89,7 +89,7 @@ void* run(void*) {
     if (!import_files()) ps3_quit("no game to play");
     std::vector<Version> versions; if (!pack_start) versions = import_versions();  // its windows need the screen to themselves
     if (pack_start && !import_fetch()) { ps3_program[0] = 0; ps3_again(); }
-    if (pack_start && online_account) { const char* const asked = PS3_USRDIR "/data/account.txt"; const bool open = !access(asked, F_OK); if (open) unlink(asked); online_account(PS3_USRDIR "/net", open); }
+    if (pack_start && online_account) { const char* const asked = PS3_USRDIR "/data/account.txt"; const bool open = !access(asked, F_OK); if (open) unlink(asked); mkdir(PS3_USRDIR "/net/Online", 0777);   /* not there yet after a new install, and the way to the certificates leads through it */ online_account(PS3_USRDIR "/net", open); }
     settings_load(); gx::start(); say_free("with the drawing"); menu_choose(versions);
     loadGame(); ps3_start_shared_block(); lowMemory();
     ps3_log("[ps3] the game is in memory\n");
