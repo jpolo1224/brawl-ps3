@@ -30,6 +30,8 @@ one(R + 'GameplaySession.cpp', ('  cfg.input_prediction_window = MAX_ROLLBACK_FR
     ('    return !v || std::strcmp(v, "0") != 0;\n  }();\n  return enabled;\n}\n\nvoid Restore(', '    return false;  // ps3\n  }();\n  return enabled;\n}\n\nvoid Restore('))
 # A replay that is played keeps no places to jump to: 60 MB more than there is
 one(R + 'GameplaySession.cpp', ('  s.snd_at_key.clear();\n  s.song_at_key.clear();\n  RegionSetSpec spec;', '  s.snd_at_key.clear();\n  s.song_at_key.clear();\n  return;  // ps3\n  RegionSetSpec spec;'))
+# What is free in the game's memory is made the same on both sides in pieces: the largest is megabytes, more than may be left here in one
+one(R + 'GameplayRollback.cpp', ('      if (fill.size() < size)\n        fill.resize(size, FILL);\n      memory.CopyToEmu(addr, fill.data(), size);', '      fill.resize(16384, FILL);\n      for (u32 at = 0; at < size; at += 16384)\n        memory.CopyToEmu(addr + at, fill.data(), std::min<u32>(16384, size - at));'))
 # The port has to know of a write before it happens
 one(S + 'core/compat/include/Core/PowerPC/MMU.h', ('    std::memcpy(p, &v, sizeof(T));\n    BrawlOnline::GetHost().MarkDirty(address, sizeof(T));', '    BrawlOnline::GetHost().MarkDirty(address, sizeof(T));\n    std::memcpy(p, &v, sizeof(T));'))
 one(S + 'core/compat/src/Compat.cpp', ('    std::memcpy(p, data, size);\n    BrawlOnline::GetHost().MarkDirty(address, static_cast<u32>(size));', '    BrawlOnline::GetHost().MarkDirty(address, static_cast<u32>(size));\n    std::memcpy(p, data, size);'))
