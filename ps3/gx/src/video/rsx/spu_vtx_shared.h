@@ -134,12 +134,13 @@ typedef struct {
                                       * within the draw (a run is split
                                       * across consumers)                     */
     uint32_t pad_run;
-} SpuVtxJob;                         /* 344 + 32 = 376 */
+} SpuVtxJob;                         /* 336 + 32 = 368 */
 
 typedef struct {
     SpuVtxJob job;
-    uint8_t   pad[384 - 376];
+    uint8_t   pad[384 - sizeof(SpuVtxJob)];
 } SpuVtxJobSlot;                     /* 384 = 3 whole 128-byte lines */
+typedef char SpuVtxJobSlotIsThreeLines[sizeof(SpuVtxJobSlot) == 384 ? 1 : -1];
 
 /* One RenderVertex (gx_render.c): pos f32[3], col u8[4], nrm f32[3], pad,
  * tex f32[4][2]. Sixteen words.
