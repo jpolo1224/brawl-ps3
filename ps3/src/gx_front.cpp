@@ -658,14 +658,22 @@ static NativeFunction s_makeJpeg(game::MAKE_JPEG, make_jpeg, "MakeJpeg");
 // Until all that the game has sent is drawn, as far as its memory goes. The game itself waits for that between two pictures, before
 // it writes over the lists of the one before. A frame that is not drawn leaves that wait out with the rest, and going back writes
 // over everything: lists that are still being read then turn into commands nobody gave, and one of those can put any register wrong.
-void gx_catch_up() {
-    if (!s_up) return;
-    static uint64_t sent; static uint32_t asked; static uint64_t sum, most; static unsigned times;
-    gx::flush(); if (s_written.load(std::memory_order_relaxed) == sent) return;   // nothing has come since the last time
-    const uint8_t op = 1; toRing(&op, 1); publish(); asked++; sent = s_written.load(std::memory_order_relaxed);
-    const uint64_t from = ticks();
-    while (int32_t(s_caught.load(std::memory_order_acquire) - asked) < 0) { usleep(40); if (ticks() - from > TICKS / 2) { ps3_log("[gx] the drawing did not catch up\n"); break; } }
-    const uint64_t took = ticks() - from; sum += took; if (took > most) most = took;
-    if (++times == 200) { ps3_log("[gx] waited for the drawing 200 times before going back or leaving one out: %.2f ms each, at most %.2f\n", double(sum) / 200 / 79800.0, double(most) / 79800.0); sum = most = times = 0; }
+// Going back in time needs the drawing to be through with all it has (gx_catch_up). A frame that nobody sees only waits for the one
+// before it (gx_keep_up): the game itself is never more than that ahead of its drawing, so what it writes meanwhile is not being read
+namespace {
+struct Wait { const char* what; uint64_t sum, most; unsigned times; } s_waitAll{"before going back"}, s_waitLast{"in a frame that nobody sees"};
+uint64_t s_markedAt; uint32_t s_marks;
+void markHere() {
+    gx::flush(); if (s_written.load(std::memory_order_relaxed) == s_markedAt) return;   // nothing has come since the last time
+    const uint8_t op = 1; toRing(&op, 1); publish(); s_marks++; s_markedAt = s_written.load(std::memory_order_relaxed);
 }
+void waitFor(uint32_t mark, Wait& w) {
+    const uint64_t from = ticks();
+    while (int32_t(s_caught.load(std::memory_order_acquire) - mark) < 0) { usleep(40); if (ticks() - from > TICKS / 2) { ps3_log("[gx] the drawing did not catch up\n"); break; } }
+    const uint64_t took = ticks() - from; w.sum += took; if (took > w.most) w.most = took;
+    if (++w.times == 600) { ps3_log("[gx] waited for the drawing 600 times %s: %.2f ms each, at most %.2f\n", w.what, double(w.sum) / 600 / 79800.0, double(w.most) / 79800.0); w.sum = w.most = w.times = 0; }
+}
+}
+void gx_catch_up() { if (!s_up) return; markHere(); waitFor(s_marks, s_waitAll); }
+void gx_keep_up() { if (!s_up) return; const uint32_t last = s_marks; markHere(); waitFor(last, s_waitLast); }
 void gx_hide(bool on) { ps3_drain_fifo(); const uint8_t op = on ? 2 : 3; toRing(&op, 1); }

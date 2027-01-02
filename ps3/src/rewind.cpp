@@ -36,7 +36,7 @@ uint8_t* s_rows; uint32_t* s_list; uint8_t* s_nearKept[KEEP]; uint32_t s_nearSiz
 struct Frame { uint32_t number, first, count; } s_frames[KEEP];
 bool s_open, s_passing, s_again, s_unseen; unsigned s_waited; uint32_t s_sim, s_now, s_lastBack, s_lost;
 bool s_net; int64_t s_numbers[KEEP]; uint32_t s_leave, s_leaveSize, s_sp;      // playing over the network: the session says when
-int s_wanted = -1, s_back, s_every, s_check, s_drawn = 0;
+int s_wanted = -1, s_back, s_every, s_check;
 uint32_t word(uint32_t a) { return inRam(a, 4) ? uint32_t(at(a)) : 0; }
 inline uint8_t& mark(uint32_t line) { return *ram(MARKS | line >> 7); }
 inline void row(uint8_t* to, const uint8_t* from) {
@@ -149,11 +149,14 @@ void compare(uint32_t l, const uint8_t*) {
 }
 uint32_t differ(const std::vector<uint32_t>& old, bool all, const char* what) { sums(s_new, s_lines); s_old = old.data(); s_i = s_differ = 0; s_all = all; s_what = what; eachLine(compare); return s_differ; }
 
-// ---- the scene's nine layers and the shadows: not drawn in a frame that is played again. The effects still go through, because that
-// is when the game frees the ones that are over; the renderer leaves them out (gx_hide)
+// ---- the scene's nine layers and the shadows: not drawn in a frame that nobody sees. The effects still go through, because that is
+// when the game frees the ones that are over, and a match depends on it: a Pokemon's place is free for the next one only then. The
+// renderer leaves them out (gx_hide). The online makers' own program does the same (ResimHide)
 struct Byte { uint32_t at; uint8_t was, now; } s_bytes[24]; unsigned s_byteN;
+bool s_hides;
 void hide(bool on) {
-    gx_hide(on);
+    if (on == s_hides) return;
+    s_hides = on; gx_hide(on);
     if (!on) { for (unsigned i = 0; i < s_byteN; i++) if (const Byte& b = s_bytes[i]; *ram(b.at) == b.now) *ram(b.at) = b.was; s_byteN = 0; return; }
     const uint32_t root = word(0x8059FF80u); if (!inRam(root, 0x510)) return;
     const auto set = [](uint32_t a, uint8_t now) { note(a, 1); s_bytes[s_byteN++] = {a, *ram(a), now}; *ram(a) = now; };
@@ -161,7 +164,7 @@ void hide(bool on) {
     if (*ram(root + 0x464) & 0x40) set(root + 0x464, *ram(root + 0x464) & ~0x40);
 }
 
-void stop() { if (!s_open) return; s_open = s_passing = false; if (s_again && s_drawn) hide(false); s_again = false; std::memset(ram(0x8D000000u), 1, 1u << 20); std::memset(ram(0x8D200000u), 1, 1u << 20); ps3_log("[rewind] over, after %u frames\n", unsigned(s_sim)); }
+void stop() { if (!s_open) return; s_open = s_passing = false; hide(false); s_again = false; std::memset(ram(0x8D000000u), 1, 1u << 20); std::memset(ram(0x8D200000u), 1, 1u << 20); ps3_log("[rewind] over, after %u frames\n", unsigned(s_sim)); }
 bool open() {
     const uint64_t t = ticks(); find(); edges();
     if (!s_rows) { s_rows = static_cast<uint8_t*>(memalign(128, 128 * ROOM)); s_list = static_cast<uint32_t*>(memalign(128, 4 * ROOM)); }
@@ -220,17 +223,17 @@ void rewind_net_frame() { if (s_net && s_passing) rewind_sounds_begin(uint32_t(s
 bool rewind_net_calls(CpuContext& c) { return s_net && rewind_calls(c, &s_waited); }
 
 bool rewind_again() { return s_again; }
-bool rewind_undrawn() { return (s_again && !s_drawn) || s_unseen; }
+void rewind_hide(bool on) { hide(on && (s_again || s_unseen)); }
 bool rewind_unseen() { return s_again || s_unseen; }
 bool rewind_top(CpuContext& c) {
-    if (s_wanted < 0) { FILE* f = std::fopen(PS3_USRDIR "/debug/rewind.txt", "r"); s_wanted = f && std::fscanf(f, "%d %d %d %d", &s_back, &s_every, &s_check, &s_drawn) >= 2; if (f) std::fclose(f); if (s_wanted) s_back = std::min(std::max(s_back, 0), int(KEEP) - 2); }
+    if (s_wanted < 0) { FILE* f = std::fopen(PS3_USRDIR "/debug/rewind.txt", "r"); s_wanted = f && std::fscanf(f, "%d %d %d", &s_back, &s_every, &s_check) >= 2; if (f) std::fclose(f); if (s_wanted) s_back = std::min(std::max(s_back, 0), int(KEEP) - 2); }
     if (!s_wanted || s_net) return false;
     static uint64_t from, idle; const uint64_t here = ticks(), rest = kernel_idle();
     if (!frames_in_match() || word(GAME_COUNTER) < 60) { stop(); return false; }
     if (!s_open && !open()) return false;
     if (s_passing) {
         if (rewind_calls(c, &s_waited)) return true;
-        const uint64_t took = (here - from) - (rest - idle); finish(s_sim); if (s_again && s_drawn) hide(false);
+        const uint64_t took = (here - from) - (rest - idle); finish(s_sim);
         const uint32_t n = frame(s_sim).count; s_rowsAll += n; s_frameN++; s_rowsMost = std::max(s_rowsMost, n); (s_again ? s_againCost : s_frameCost).add(took);
         if (s_check && s_sim < 400) { const uint32_t d = differ(s_sums, false, "not put by:"); if (d) ps3_log("[rewind] frame %u: %u lines were not put by\n", unsigned(s_sim), unsigned(d)); s_sums.swap(s_new); }
         wantAgain(frame(s_sim)); s_sim++;
@@ -249,7 +252,6 @@ bool rewind_top(CpuContext& c) {
         s_now = s_lastBack = s_sim; s_sim -= s_back; s_again = true; if (s_check) sums(s_sums, s_lines);
     }
     const uint64_t t = ticks(); begin(s_sim, c.gpr[1]); s_beginCost.add(ticks() - t);
-    if (s_again && s_drawn) hide(true);
     rewind_sounds_begin(s_sim); s_passing = true; idle = kernel_idle(); from = ticks();
     return false;
 }

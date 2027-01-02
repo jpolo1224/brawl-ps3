@@ -41,7 +41,7 @@ inline void note(uint32_t a, uint32_t n) {
     for (uint32_t l = a & ~127u, end = a + n; l < end; l += 128) if (!*ram(MARKS | l >> 7)) note_line(l);
 }
 bool rewind_top(CpuContext& c);                // at the head of the main loop
-bool rewind_again(); bool rewind_undrawn(); bool rewind_unseen(); void gx_catch_up();                           // a frame is being played again: nobody sees or hears it
+bool rewind_again(); bool rewind_unseen(); void rewind_hide(bool); void gx_catch_up(); void gx_keep_up();                           // a frame is being played again: nobody sees or hears it
 
 // A function of the game's that ours stands in for. It returns true when the context it leaves is to be entered at pc.
 struct NativeFunction { uint32_t address; bool (*run)(CpuContext&); const char* name; NativeFunction* next; NativeFunction(uint32_t a, bool (*f)(CpuContext&), const char* n); };

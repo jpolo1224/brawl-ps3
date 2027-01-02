@@ -71,9 +71,9 @@ STOP(9, "TextLetter", letter);
 bool loaded(CpuContext& c) { if (!inRam(c.gpr[3], 0x20)) { c.gpr[3] = 0; return false; } return goes_on(c); }
 STOP(10, "HasLoaded", loaded);
 // A frame that is played again is not shown: no picture is begun and none is waited for
-bool drawing(CpuContext& c) { if (!rewind_undrawn()) return goes_on(c); gx_catch_up(); return false; }     // nothing of a match depends on it: a frame that is played again leaves it out
+bool drawing(CpuContext& c) { if (rewind_unseen()) { gx_keep_up(); rewind_hide(true); } return goes_on(c); }     // also in a frame that nobody sees: the game frees its effects as it draws them
 bool drawing_begins(CpuContext& c) { return rewind_unseen() ? false : goes_on(c); }
-bool drawing_ends(CpuContext& c) { if (!rewind_unseen()) return goes_on(c); note(c.gpr[3] + 32, 4); at(c.gpr[3] + 32) = 2; return false; }
+bool drawing_ends(CpuContext& c) { rewind_hide(false); if (!rewind_unseen()) return goes_on(c); note(c.gpr[3] + 32, 4); at(c.gpr[3] + 32) = 2; return false; }
 // Sounds, and the functions that give them memory for each of three kinds
 template <uint32_t BEHIND> bool sound(CpuContext& c) { const uint32_t s = rewind_sound(c); if (!s) return goes_on(c); if (s == 1) { c.gpr[3] = 0; c.pc = host_place(BEHIND); } else { c.gpr[24] = s; c.pc = host_place(game::STOP_TO[3]); } return true; }
 bool sound_begins(CpuContext& c) { rewind_sound_begins(c); return goes_on(c); }

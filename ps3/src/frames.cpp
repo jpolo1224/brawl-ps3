@@ -63,8 +63,17 @@ void compare() {
     from = t; idle = i; ps3_ours ^= 1;
     if (many[1] == 600) { ps3_log("[pieces] a frame of the game's side: %.3f ms with our pieces, %.3f without\n", double(took[1]) / 79800.0 / many[1], double(took[0]) / 79800.0 / (many[0] ? many[0] : 1)); took[0] = took[1] = 0; many[0] = many[1] = 0; }
 }
+// debug/items.txt: how often items come in the next match, 0 to 6, and which kinds (four words in hex, a bit for each; all when
+// they are left out): going back has to be right with them too
+void testItems() {
+    static int often = -1; static uint32_t kinds[4] = {~0u, ~0u, ~0u, ~0u};
+    if (often < 0) { unsigned v = 0; FILE* f = std::fopen(DEBUG "items.txt", "r"); often = f && std::fscanf(f, "%u %x %x %x %x", &v, &kinds[0], &kinds[1], &kinds[2], &kinds[3]) >= 1 ? int(std::min(v, 6u)) : 0; if (f) std::fclose(f); }
+    if (!often || inMatch()) return;
+    if (const uint32_t records = get(get(GLOBAL) + 0x24)) { note(records + 0x810, 1); *ram(records + 0x810) = uint8_t(often); }
+    if (const uint32_t mode = get(get(GLOBAL) + 8)) { note(mode + 0x16, 1); *ram(mode + 0x16) = uint8_t(often); note(mode + 0x30, 16); std::memcpy(ram(mode + 0x30), kinds, 16); }
+}
 void begin() {
-    items(); compare();
+    items(); testItems(); compare();
     if (s_on < 0) { FILE* f = std::fopen(DEBUG "frames.txt", "r"); s_on = f && std::fscanf(f, "%u %x %u", &s_seed, &s_watch, &s_keep) >= 1; if (f) std::fclose(f); if (s_on) { s_file = std::fopen(DEBUG "frames.log", "w"); s_on = s_file != nullptr; } }
     if (!s_on) return;
     ps3_one_step = true;
