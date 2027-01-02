@@ -22,6 +22,7 @@
 #include <malloc.h>
 #include <string>
 #include <vector>
+extern "C" void dirty_mark(uint32_t, uint32_t);
 uint64_t kernel_idle(); bool frames_in_match(); void gx_hide(bool);
 namespace {
 constexpr uint32_t NEXT = CTX + 0x920, LIST = CTX + 0x924, LAST = CTX + 0x928;
@@ -33,7 +34,8 @@ struct Span { uint32_t from, to; };
 struct Edge { uint32_t line; uint8_t ours[128]; };              // a line that is not all in the set
 std::vector<Span> s_set, s_near; std::vector<Edge> s_edges; uint32_t s_edgeBits[2048 / 32];
 uint8_t* s_rows; uint32_t* s_list; uint8_t* s_nearKept[KEEP]; uint32_t s_nearSize;
-struct Frame { uint32_t number, first, count; } s_frames[KEEP];
+struct Frame { uint32_t number, first, count, file, files; } s_frames[KEEP];
+constexpr uint32_t FILES = 40960; uint8_t* s_fileRows; uint32_t* s_fileList; uint32_t s_fileUsed, s_filesMost;   // lines that a file came over: note_file()
 bool s_open, s_passing, s_again, s_unseen; unsigned s_waited; uint32_t s_sim, s_now, s_lastBack, s_lost;
 bool s_net; int64_t s_numbers[KEEP]; uint32_t s_leave, s_leaveSize, s_sp;      // playing over the network: the session says when
 int s_wanted = -1, s_back, s_every, s_check;
@@ -106,30 +108,34 @@ void edges() {
 // ---- a frame begins, and the way back to one
 void place(uint32_t first) { at(NEXT) = uint32_t(uintptr_t(s_rows + 128 * first)); at(LIST) = uint32_t(uintptr_t(s_list + first)); at(LAST) = uint32_t(uintptr_t(s_list + ROOM)); }
 uint32_t used() { return (at(LIST) - uint32_t(uintptr_t(s_list))) / 4; }
-void wantAgain(const Frame& f) { for (uint32_t i = 0; i < f.count; i++) { if (i + 8 < f.count) __builtin_prefetch(&mark(s_list[f.first + i + 8]), 1); mark(s_list[f.first + i]) = 0; } }
+void wantAgain(const Frame& f) { for (uint32_t i = 0; i < f.count; i++) { if (i + 8 < f.count) __builtin_prefetch(&mark(s_list[f.first + i + 8]), 1); mark(s_list[f.first + i]) = 0; } for (uint32_t i = 0; i < f.files; i++) mark(s_fileList[f.file + i]) = 0; }
 void nears(uint8_t* p, bool back) { for (const Span& s : s_near) { const uint32_t n = s.to - s.from; if (back) std::memcpy(ram(s.from), p, n); else std::memcpy(p, ram(s.from), n); p += n; } }
 Frame& frame(uint32_t n) { return s_frames[n % KEEP]; }
 // The frames whose lines this one has written over are gone: those it really reached, not all it might have
 void reached(uint32_t n) { const Frame& f = frame(n); const uint32_t end = used(); if (f.number == n) for (Frame& x : s_frames) if (x.number != ~0u && x.number != n && x.first < end && x.first + x.count > f.first) x.number = ~0u; }
-void finish(uint32_t n) { Frame& f = frame(n); if (f.number != n) return; reached(n); f.count = used() - f.first; if (used() >= ROOM) { s_lost++; for (Frame& x : s_frames) x.number = ~0u; } }
+void finish(uint32_t n) { Frame& f = frame(n); if (f.number != n) return; reached(n); f.count = used() - f.first; f.files = s_fileUsed - f.file; s_filesMost = std::max(s_filesMost, f.files); if (used() >= ROOM) { s_lost++; for (Frame& x : s_frames) x.number = ~0u; } }
 void begin(uint32_t n, uint32_t sp) {
     uint32_t first = used(); if (first + SPARE > ROOM) first = 0;
-    frame(n) = {n, first, 0}; place(first);
+    frame(n) = {n, first, 0, 0, 0}; place(first);
+    bool held = false; for (const Frame& x : s_frames) held |= x.number != ~0u && x.files; if (!held) s_fileUsed = 0;   // nobody needs what is in there any more
+    frame(n).file = s_fileUsed;
     s_near.back() = {sp, std::min(0x805B5160u, sp + 0x1000u)}; nears(s_nearKept[n % KEEP], false);
 }
 bool there(uint32_t n, uint32_t to) { for (uint32_t k = n; k != to; k++) if (frame(k).number != k) return false; return true; }
 uint32_t back(uint32_t n, uint32_t to) {      // before frame `to`, whose own list is done; back to before frame n
-    uint32_t rows = 0;
+    uint32_t rows = 0; bool came = false; for (uint32_t k = n; k != to; k++) came |= frame(k).files != 0;
     for (uint32_t k = to; k-- != n;) {
         const Frame& f = frame(k); rows += f.count;
         for (uint32_t i = 0; i < f.count; i++) {
             if (i + 6 < f.count) __builtin_prefetch(s_rows + 128 * (f.first + i + 6));
             const uint32_t l = s_list[f.first + i]; const uint8_t* const was = s_rows + 128 * (f.first + i);
             if (const Edge* e = edge(l)) { for (int b = 0; b < 128; b++) if (e->ours[b]) ram(l)[b] = was[b]; } else row(ram(l), was);
+            if (came) dirty_mark(l, 128);
         }
+        for (uint32_t i = 0; i < f.files; i++) { const uint32_t l = s_fileList[f.file + i]; row(ram(l), s_fileRows + 128 * (f.file + i)); dirty_mark(l, 128); }     // its pictures are others again
         wantAgain(f);
     }
-    nears(s_nearKept[n % KEEP], true); place(frame(n).first); for (uint32_t k = n; k != to; k++) frame(k).number = ~0u;
+    nears(s_nearKept[n % KEEP], true); place(frame(n).first); s_fileUsed = frame(n).file; for (uint32_t k = n; k != to; k++) frame(k).number = ~0u;
     return rows;
 }
 
@@ -170,7 +176,8 @@ bool open() {
     if (!s_rows) { s_rows = static_cast<uint8_t*>(memalign(128, 128 * ROOM)); s_list = static_cast<uint32_t*>(memalign(128, 4 * ROOM)); }
     for (auto& p : s_nearKept) { std::free(p); p = static_cast<uint8_t*>(memalign(128, s_nearSize)); if (!p) { s_wanted = 0; return false; } }
     if (!s_rows || !s_list) { ps3_log("[rewind] no memory\n"); s_wanted = 0; return false; }
-    place(0); for (Frame& f : s_frames) f.number = ~0u;
+    if (!s_fileRows) { s_fileRows = static_cast<uint8_t*>(memalign(128, 128 * FILES)); s_fileList = static_cast<uint32_t*>(memalign(128, 4 * FILES)); if (!s_fileRows || !s_fileList) { std::free(s_fileRows); std::free(s_fileList); s_fileRows = nullptr; s_fileList = nullptr; ps3_log("[rewind] no memory for files\n"); } }
+    s_fileUsed = 0; place(0); for (Frame& f : s_frames) f = {~0u, 0, 0, 0, 0};
     s_lines = 0; eachLine([](uint32_t l, const uint8_t*) { mark(l) = 0; s_lines++; });
     rewind_sounds_reset(); s_open = true; s_sim = s_now = s_lastBack = 0; uint32_t size = 0; for (const Span& s : s_set) size += s.to - s.from;
     ps3_log("[rewind] %u places, %.1f MB, %u edges, %u bytes near; found in %.2f ms\n", unsigned(s_set.size()), size / 1048576.0, unsigned(s_edges.size()), unsigned(s_nearSize - 0x1000), double(ticks() - t) / 79800.0);
@@ -178,6 +185,16 @@ bool open() {
     return true;
 }
 struct Mean { double all; uint32_t n; float most; void add(uint64_t t) { const double v = double(t) / 79800.0; all += v; n++; most = std::max(most, float(v)); } double is() const { return n ? all / n : 0; } } s_frameCost, s_againCost, s_beginCost, s_backCost; uint32_t s_rowsAll, s_rowsMost, s_frameN;
+}
+// A file is about to come over this: a fighter that changes into another gets megabytes, more than a frame has room for, so they have
+// a place of their own. What was there has to come back: going back to before the change, the old fighter needs it
+void note_file(uint32_t a, uint32_t n) {
+    if (!s_open || a - 0x80000000u >= 0x14000000u || !n) return;
+    for (uint32_t l = a & ~127u, end = a + n; l < end; l += 128) {
+        if (mark(l)) continue;
+        if (!s_fileRows || s_fileUsed == FILES || edge(l)) { note_line(l); continue; }
+        mark(l) = 1; s_fileList[s_fileUsed] = l; row(s_fileRows + 128 * s_fileUsed++, ram(l));
+    }
 }
 void note_line(uint32_t l) {
     const uint32_t i = at(LIST); if (i >= at(LAST)) return; mark(l) = 1; at(i) = l; at(LIST) = i + 4; uint8_t* const to = ram(at(NEXT)); at(NEXT) += 128; row(to, ram(l));
@@ -194,12 +211,12 @@ bool online_back_open(uint32_t leave, uint32_t size) {
     stop(); s_leave = leave; s_leaveSize = size; s_check = 0; s_net = online_back_most() && open(); if (s_net) for (int64_t& n : s_numbers) n = INT64_MIN;
     return s_net;
 }
-void online_back_close() { if (s_net) { ps3_log("[rewind] at most %u lines a frame, %u frames had more than there is room for\n", unsigned(s_rowsMost), unsigned(s_lost)); s_rowsMost = s_lost = 0; stop(); s_net = false; s_leaveSize = 0; } }
+void online_back_close() { if (s_net) { ps3_log("[rewind] at most %u lines a frame and %u of files, %u frames had more than there is room for\n", unsigned(s_rowsMost), unsigned(s_filesMost), unsigned(s_lost)); s_rowsMost = s_filesMost = s_lost = 0; stop(); s_net = false; s_leaveSize = 0; } }
 void online_back_keep(int64_t number) {
     if (!s_net) return;
     if (s_passing) { finish(s_sim); wantAgain(frame(s_sim)); s_rowsMost = std::max(s_rowsMost, frame(s_sim).count); s_sim++; }
     // The session runs a frame before it keeps its first: what that one wrote has to be put by anew from here on
-    else { for (uint32_t i = 0, n = used(); i < n; i++) mark(s_list[i]) = 0; place(0); }
+    else { for (uint32_t i = 0, n = used(); i < n; i++) mark(s_list[i]) = 0; for (uint32_t i = 0; i < s_fileUsed; i++) mark(s_fileList[i]) = 0; place(0); s_fileUsed = 0; }
     begin(s_sim, s_sp); s_numbers[s_sim % KEEP] = number; s_passing = true;
 }
 int online_back_find(int64_t number) {

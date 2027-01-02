@@ -243,6 +243,10 @@ uint32_t ipc_read(uint32_t r) { Hold h; return r == 0 ? s_msg : r == 1 ? s_enabl
 bool ipc_wants() { return (s_reply && s_enable & 0x10) || (s_ack && s_enable & 0x20); }
 void ipc_write(uint32_t r, uint32_t v) {
     uint32_t bell = 0;
+    if (r == 1 && (v & 1)) {     // a read from the disc: what is there now may be needed again (rewind.cpp)
+        const uint32_t q = cached(s_msg);
+        if (inRam(q, 32) && at(q) != OPEN && at(q) != IOCTLV && at(q + 8) == FD_DISC && at(q + 12) == 0x71 && inRam(cached(at(q + 16)), 32)) note_file(cached(at(q + 24)), at(cached(at(q + 16)) + 4));
+    }
     {
         Hold h;
         if (r == 0) { s_msg = v; return; }

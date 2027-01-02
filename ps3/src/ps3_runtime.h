@@ -40,6 +40,7 @@ inline void note(uint32_t a, uint32_t n) {
     if (a - 0x80000000u >= 0x14000000u || !n) return;
     for (uint32_t l = a & ~127u, end = a + n; l < end; l += 128) if (!*ram(MARKS | l >> 7)) note_line(l);
 }
+void note_file(uint32_t a, uint32_t n);        // the same for a file that comes in
 bool rewind_top(CpuContext& c);                // at the head of the main loop
 bool rewind_again(); bool rewind_unseen(); void rewind_hide(bool); void gx_catch_up(); void gx_keep_up();                           // a frame is being played again: nobody sees or hears it
 
