@@ -4524,11 +4524,17 @@ static void texmtx_after_skin(const XFState *xf, unsigned pn, unsigned tn, unsig
 /* The draw path, with its head (debug filters, culling, the batching
  * decision) timed as dd_pre; the wrapper keeps the region stack balanced
  * whichever way the path returns. */
+#ifdef __PS3__
+static int single_away(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize);
+#endif
 static void on_draw(void *ctx, const struct GXState *state, GXPrimitive prim,
                     unsigned vat, u16 vertex_count, u32 data_addr,
                     u32 vertex_size)
 {
     const int depth = g_prof.depth;
+#ifdef __PS3__
+    if (!s_run.active && single_away(state, vat, data_addr, vertex_count, vertex_size)) return;
+#endif
     prof_enter(PH_DDPRE);
     on_draw_impl(ctx, state, prim, vat, vertex_count, data_addr, vertex_size);
     while (g_prof.depth > depth && prof_thread() == g_prof.owner && g_prof.enabled)
@@ -5861,6 +5867,26 @@ static int kept_single(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32
     g_kept_made++;
     *io_off = e->io_off;
     return 1;
+}
+
+/* The same question for one shape alone, before anything is done for it: only of what is kept already, as it is now. */
+static int single_away(const GXState *g, unsigned vat, u32 data_addr, u32 n, u32 vsize)
+{
+    const u32 cmd = data_addr - 3u, bytes = 3u + n * vsize;
+    u32 i, h, sig;
+    if (data_addr >= GAME_MEMORY_END || (g->parser.cp.vcd_lo & 1u) || g_xf_mirror || n > SPU_VTX_MAX_VERTS) return 0;
+    kept_begin();
+    sig = kept_sig(&g->parser.cp, vat); h = (cmd >> 5) * 2654435761u ^ sig;
+    for (i = 0; i < KEPT_PROBES; i++) {
+        RunKept *e = &s_kept[(h + i) & (KEPT_MAX - 1u)];
+        if (!e->cmd) return 0;
+        if (e->cmd != cmd || e->bytes != bytes || e->sig != sig) continue;
+        if (!e->ready || !e->nr || !e->boxed || s_tex_frame - e->made >= 64u + (sig & 31u) || !kept_away(g, e) || !kept_clean(e)) return 0;
+        e->used = s_tex_frame; s_kept_live += e->vtot;
+        g_kept_hits++; g_kept_away++;
+        return 1;
+    }
+    return 0;
 }
 #endif
 
