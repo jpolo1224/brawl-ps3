@@ -2786,6 +2786,20 @@ void gx_render_frame_begin(void)
     tex_quarantine_reap(s_tex_frame, 0);
     if (s_tex_frame % 64u == 0)
         efb_surf_let_go(0);
+    {   /* Textures of a stage or a fighter left a minute ago go, two a picture at most. They used to stay until the memory
+         * was full, and then hundreds went at once, in the middle of a match. What is on the screen was used just now. */
+        static unsigned at, gone; unsigned n, two = 0;
+        for (n = 0; n < 32u && two < 2u; n++, at = (at + 1u) % TEXCACHE_SLOTS) {
+            TexEntry *e = &s_texcache[at];
+            if (!e->valid || !e->pixels || s_tex_frame - e->hash_frame < (e->hd >= 0 ? 14400u : 3600u)) continue;
+            tex_quarantine_push(e->pixels);
+            e->pixels = NULL;
+            e->valid = 0;
+            g_gx_render.texture_evictions++;
+            two++;
+            if (++gone % 256u == 0) LOG_INFO(LOG_CORE, "textures not used for a minute: %u let go so far", gone);
+        }
+    }
     {   /* other buttons do these things now: the pictures that show them are made again */
         static u32 asked; unsigned i;
         if (g_pad_pictures_asked != asked) {

@@ -910,7 +910,7 @@ void Lift::run() {
     }
     if (const char* e = getenv("LIFT_SHOW")) { const int k = at(strtoul(e, 0, 16)); for (int q = k; q < k + 14; q++) fprintf(stderr, "%08x %08x live %08x\n", ins[q].at, ins[q].w, glive[q]); }
     vector<int> guarded;  // stores that look at their address first (game::unsure) put by what was there themselves: runtime.cpp
-    if (getenv("LIFT_NOTE")) { vector<char> chip(N, 0); State s = none; for (int k = 0; k < N; k++) { if (ins[k].leader) s = seen[k] ? st0[k] : none; D q(ins[k].w);
+    if (const char* y = getenv("LIFT_NOTE"); y && *y) { vector<char> chip(N, 0); State s = none; for (int k = 0; k < N; k++) { if (ins[k].leader) s = seen[k] ? st0[k] : none; D q(ins[k].w);
             const bool by = q.op >= 32 && q.op < 62 && q.a && q.a != 1 && q.a != 2 && q.a != 13; const auto isChip = [&] { return close(s, q.a) || (s.known >> q.a & 1 && game_hw(s.val[q.a] + (q.op >= 56 ? int(ins[k].w << 20) >> 20 : q.imm))); }; if (by) chip[k] = isChip();
             if (asks.to && game::unsure(ins[k].at)) { bool g = by && !(s.known >> q.a & 1) && ((q.op >= 36 && q.op <= 39) || q.op == 44 || q.op == 45 || (q.op >= 52 && q.op <= 55)); if (q.op == 31) for (unsigned x : {151u, 183u, 215u, 247u, 407u, 439u, 663u, 695u, 727u, 759u}) g |= q.x == x; if (g) { chip[k] = 1; guarded.push_back(k); } }
             step(s, k); if (by && q.op >= 36 && !(q.op & 1)) chip[k] |= isChip(); /* some are only known for what they are by the store itself */ if ((q.op == 16 || q.op == 18 || (q.op == 19 && (q.x == 16 || q.x == 528))) && ins[k].w & 1) { s.clean &= KEEP; s.strict &= KEEP; s.known &= KEEP; s.near &= KEEP; } } plan(chip); }
